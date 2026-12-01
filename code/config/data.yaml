@@ -2,10 +2,11 @@
 # python -m code.image_scene
 # 自采数据 - SelfData
 # PanoRadar 数据 - PanoData
-dataset_type: PanoData  
+dataset_type: PanoData
 # in_traj_folder: /mnt/dataset/suradar/raw/8#402_moving/exp260521_000
-in_traj_folder: /mnt/dataset/panoradar/raw/design_moving/exp20230524-000
+in_traj_folder: /data/glz/dataset/panoradar/raw/design_moving/exp20230524-001/
 
-# PanoData 示例：同时修改以上两项。
-# dataset_type: PanoData
-# in_traj_folder: /mnt/dataset/panoradar/raw/design_moving/exp20230524-000
+# PanoData 预测完成后，从此目录按 raw 下的相对路径查找激光标签。
+# 标签与 raw 同盘时可设为 null，默认使用 raw 旁的 processed 目录。
+processed_root: /mnt/dataset/panoradar/processed
+# processed_traj_folder: null  # 可选，直接指定该条轨迹的激光标签目录。

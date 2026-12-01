@@ -6,9 +6,9 @@ from pathlib import Path
 
 from ..config.paths import PROJECT_ROOT
 
-DATASET_ROOTS = {
-    "PanoData": Path("/mnt/dataset/panoradar"),
-    "SelfData": Path("/mnt/dataset/suradar"),
+RF_DATA_FILES = {
+    "PanoData": "radar_data.npy",
+    "SelfData": "radar.npz",
 }
 
 _PANORADAR_GENERATION = """import cupy as cp
@@ -35,10 +35,13 @@ velocity_estimation.faster_range_AoA_images = batched_range_aoa
 estimate_params_for_trajectory(sys.argv[1])"""
 
 
-def dataset_root(dataset_type):
-    if dataset_type not in DATASET_ROOTS:
-        raise ValueError(f"dataset_type must be one of {tuple(DATASET_ROOTS)}")
-    return DATASET_ROOTS[dataset_type].resolve()
+def validate_dataset_type(dataset_type):
+    if dataset_type not in RF_DATA_FILES:
+        raise ValueError(f"dataset_type must be one of {tuple(RF_DATA_FILES)}")
+
+
+def raw_dataset_folder(trajectory):
+    return next((parent for parent in Path(trajectory).parents if parent.name == "raw"), None)
 
 
 def require_motion_output(folder, dataset_type):
@@ -66,14 +69,14 @@ def require_motion_output(folder, dataset_type):
 
 
 def rf_input_paths(args):
-    names = ["data_params.npz"]
     dataset_type = getattr(args, "dataset_type", "PanoData")
+    names = ["data_params.npz", RF_DATA_FILES[dataset_type]]
     if dataset_type == "SelfData":
-        names.extend(("radar.npz", "radar_config.yaml"))
+        names.append("radar_config.yaml")
         if args.platform_motion == "moving":
             names.append("imu.npz")
     else:
-        names.extend(("radar_data.npy", "radar_ts.txt"))
+        names.append("radar_ts.txt")
     paths = [args.in_traj_folder / name for name in names]
     if args.platform_motion == "moving":
         paths.append(require_motion_output(args.in_traj_folder, dataset_type))

@@ -13,8 +13,8 @@ import plotly.graph_objects as go
 
 from ..config.data import (
     DEFAULT_DATA_CONFIG,
+    REFERENCE_PATH_KEYS,
     load_data_settings,
-    validate_data_settings,
 )
 from ..config.evaluation import EVALUATION_DEFAULTS
 from ..dataset_io.trajectory import prepare_output_folder
@@ -36,11 +36,7 @@ def main():
     )
     args = parser.parse_args()
     try:
-        data = load_data_settings(args.data_config)
-        for key in ("dataset_type", "in_traj_folder"):
-            if getattr(args, key) is not None:
-                data[key] = getattr(args, key)
-        validate_data_settings(data)
+        data = load_data_settings(args.data_config, overrides=vars(args))
         args.dataset_type, args.in_traj_folder = data["dataset_type"], data["in_traj_folder"]
     except (OSError, TypeError, ValueError) as exc:
         parser.error(str(exc))
@@ -72,7 +68,11 @@ def main():
     shown = points[ranges <= args.max_range]
     if not len(shown):
         parser.error("No valid points within --max_range")
-    args.out_folder = prepare_output_folder(args.out_folder, args.in_traj_folder)
+    args.out_folder = prepare_output_folder(
+        args.out_folder,
+        args.in_traj_folder,
+        reference_folders=(data.get(key) for key in REFERENCE_PATH_KEYS),
+    )
     tag = f"{args.frame_num:05d}"
     np.save(args.out_folder / f"lidar_points_{tag}.npy", points)
     metadata = {

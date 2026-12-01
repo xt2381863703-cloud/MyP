@@ -18,4 +18,3 @@ range_bound_m: 0.075
 temporal_fusion: multilook
 min_coherence: 0.15
 dynamic_range_db: 20
-processed_traj_folder: null

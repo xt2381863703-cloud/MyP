@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from ..config.evaluation import EVALUATION_DEFAULTS
-from ..dataset_io.formats import dataset_root
+from ..dataset_io.formats import raw_dataset_folder
 
 
 def reference_method(args):
@@ -32,11 +32,17 @@ def create_reference(args, *, azimuth_columns=512):
     from .lidar import TrainingLidarReference
 
     processed = getattr(args, "processed_traj_folder", None)
-    if processed is None:
-        processed = (
-            dataset_root("PanoData")
-            / "processed"
-            / raw_folder.parent.name
-            / raw_folder.name
-        )
+    if processed is not None:
+        processed = Path(processed).resolve()
+    else:
+        raw_root = raw_dataset_folder(raw_folder)
+        if raw_root is None:
+            raise ValueError(
+                "Set processed_traj_folder in data.yaml for PanoData trajectories "
+                "outside the raw directory layout"
+            )
+        processed_root = getattr(args, "processed_root", None)
+        if processed_root is None:
+            processed_root = raw_root.parent / "processed"
+        processed = Path(processed_root) / raw_folder.relative_to(raw_root)
     return TrainingLidarReference(raw_folder, processed)

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import numpy as np
 import yaml
 
-from ..dataset_io.formats import dataset_root
-from .data import load_data_settings, validate_algorithm_data_keys
+from ..dataset_io.formats import RF_DATA_FILES
+from .data import DATA_KEYS, load_data_settings, validate_algorithm_data_keys
 from .evaluation import EVALUATION_DEFAULTS, validate_evaluation_settings
 
 DEFAULTS = {
@@ -50,14 +50,6 @@ DEFAULTS = {
 }
 
 
-_PATH_SETTINGS = (
-    "in_traj_folder",
-    "out_folder",
-    "geometry_json",
-    "processed_traj_folder",
-)
-
-
 def load_imaging_settings(
     config_path: Path, data_config_path: Path, overrides: Mapping[str, object]
 ) -> SimpleNamespace:
@@ -70,20 +62,27 @@ def load_imaging_settings(
         raise ValueError(f"Unknown config keys: {sorted(unknown, key=str)}")
     validate_algorithm_data_keys(config)
 
-    settings = DEFAULTS | load_data_settings(data_config_path) | config
+    settings = DEFAULTS | config | load_data_settings(data_config_path, overrides=overrides)
     settings.update(
         (key, value)
         for key, value in overrides.items()
-        if key in DEFAULTS and value is not None
+        if key in DEFAULTS and key not in DATA_KEYS and value is not None
     )
     settings["data_config"] = data_config_path.resolve()
     _validate_imaging_settings(settings)
-    root = dataset_root(settings["dataset_type"])
-    for key in _PATH_SETTINGS:
+    folder = settings["in_traj_folder"]
+    dataset_type = settings["dataset_type"]
+    radar_file = RF_DATA_FILES[dataset_type]
+    if not (folder / radar_file).is_file():
+        raise ValueError(
+            f"in_traj_folder must point to one {dataset_type} trajectory containing "
+            f"{radar_file}: {folder}"
+        )
+    if settings["geometry_json"] is not None:
+        settings["geometry_json"] = Path(settings["geometry_json"]).expanduser().resolve()
+    for key in ("out_folder", "processed_traj_folder"):
         if settings[key] is not None:
-            settings[key] = Path(settings[key]).expanduser().resolve()
-    if root not in settings["in_traj_folder"].parents:
-        raise ValueError(f"Input trajectory must be under {root}")
+            settings[key] = Path.cwd() / Path(settings[key]).expanduser()
     return SimpleNamespace(**settings)
 
 

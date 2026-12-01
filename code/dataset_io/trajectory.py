@@ -1,24 +1,31 @@
 """Read-only RF trajectory loading and output-folder validation."""
 
+from os.path import abspath
 from pathlib import Path
 
 import numpy as np
 
-from .formats import DATASET_ROOTS, dataset_root
+from .formats import raw_dataset_folder, validate_dataset_type
 from .pano_data import PanoData
 from .self_data import SelfData
 
 
-def prepare_output_folder(folder, input_folder=None):
+def prepare_output_folder(folder, input_folder=None, *, reference_folders=()):
     """Resolve symlinks before allowing any experiment output to be created."""
-    folder = Path(folder).resolve()
-    protected = [root.resolve() for root in DATASET_ROOTS.values()]
+    protected = {Path(abspath(path)) for path in reference_folders if path is not None}
     if input_folder is not None:
-        protected.append(Path(input_folder).resolve())
-    if any(folder == root or root in folder.parents for root in protected):
-        raise ValueError(
-            "Outputs must be outside both dataset roots and the input trajectory"
-        )
+        input_folder = Path(input_folder).resolve()
+        protected.add(input_folder)
+        raw_folder = raw_dataset_folder(input_folder)
+        if raw_folder is not None:
+            protected.add(raw_folder.parent if raw_folder.parent.name else raw_folder)
+    message = "Outputs must be outside the input dataset and LiDAR reference folders"
+    output_path = Path(abspath(folder))
+    if any(output_path.is_relative_to(root) for root in protected):
+        raise ValueError(message)
+    folder = Path(folder).resolve()
+    if any(folder.is_relative_to(root) for root in protected):
+        raise ValueError(message)
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -28,7 +35,7 @@ class RawTrajectory:
 
     def __init__(self, folder, subtract_background=True, dataset_type="PanoData", platform_motion="moving"):
         self.folder = Path(folder)
-        dataset_root(dataset_type)
+        validate_dataset_type(dataset_type)
         source = SelfData(folder, platform_motion) if dataset_type == "SelfData" else PanoData(folder)
         self.dataset_type = dataset_type
         self.separators, self.radius, self.raw = source.separators, source.radius, source.raw

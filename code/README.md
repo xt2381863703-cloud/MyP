@@ -12,7 +12,7 @@ python -m code.image_scene
 
 ## 数据和运行配置
 
-[config/data.yaml](config/data.yaml) 统一设置数据类型与单条输入轨迹：
+[config/data.yaml](config/data.yaml) 统一设置数据类型、单条输入轨迹与激光评价路径。
 
 ```yaml
 dataset_type: SelfData
@@ -23,12 +23,18 @@ in_traj_folder: /mnt/dataset/suradar/raw/8#402_moving/exp260521_000
 
 ```yaml
 dataset_type: PanoData
-in_traj_folder: /mnt/dataset/panoradar/raw/design_moving/exp20230524-000
+in_traj_folder: /data/glz/dataset/panoradar/raw/design_moving/exp20230524-001
+processed_root: /mnt/dataset/panoradar/processed
 ```
 
 输入应指定到 `exp...` 轨迹，不是建筑目录。相对输入路径以项目根目录为基准。
 数据类型和输入路径不能在算法 YAML 中重复设置；可用 `--data-config` 指定另一份
 数据配置，或用原 `--dataset-type`、`--in-traj-folder` 参数临时覆盖这两项。
+
+PanoData 的激光标签按轨迹在 `raw/` 下的相对路径匹配。标签分盘存放时，在
+`data.yaml` 中配置一次 `processed_root`。省略该项时，使用 `raw/` 同级的
+`processed/`。可在 `data.yaml` 中用 `processed_traj_folder` 指定单条轨迹的
+标签目录，或用 `--processed-traj-folder` 临时覆盖。标签在 RF 预测保存后读取。
 
 唯一算法配置为 [config/imaging.yaml](config/imaging.yaml)。命令均在项目根目录运行：
 
@@ -41,7 +47,7 @@ python -m code.image_scene --dry-run
 python -m code.image_scene --config code/config/imaging.yaml --frame-num 2 --backend cpu
 # 固定平台，雷达仍随电机旋转
 python -m code.image_scene --dataset-type PanoData --platform-motion static \
-  --in-traj-folder /mnt/dataset/panoradar/raw/DRL_static/exp20230507-000 --frame-num 0
+  --in-traj-folder /data/glz/dataset/panoradar/raw/DRL_static/exp20230507-000 --frame-num 0
 # 从已保存的统一预测重新评价并补齐缺图，不重新推理
 python -m code.image_scene --evaluate-only /path/to/scene_00002.npz
 # 无图运行仍保存固定预测与评价
@@ -174,8 +180,8 @@ RF 验收通过不意味着激光几何误差改善。
 ## PanoData 与 SelfData
 
 RF 输入均为 2 Tx × 4 Rx 的复数数据，展开成 8 通道，默认扣除整条轨迹逐通道复数
-均值后除以 32768。输入只读，输出禁止位于两类数据根目录或输入轨迹内，包含符号
-链接真实路径检查；不在数据目录写缓存。
+均值后除以 32768。输入只读，输出目录须位于当前数据集、输入轨迹和已配置的
+激光标签目录之外。输出检查会解析符号链接。数据目录不写缓存。
 
 | 数据 | RF 与时钟 | 波形/位姿 |
 |---|---|---|

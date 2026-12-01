@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from ..config.data import DEFAULT_DATA_CONFIG
+from ..config.data import DEFAULT_DATA_CONFIG, REFERENCE_PATH_KEYS
 from ..config.paths import CONFIG_ROOT, PROJECT_ROOT
 from ..config.settings import load_imaging_settings
 from ..dataset_io.formats import rf_input_paths
@@ -98,7 +98,11 @@ def main(argv=None):
             / args.in_traj_folder.name
             / f"{args.platform_motion}_unified_{stamp}"
         )
-    args.out_folder = prepare_output_folder(args.out_folder, args.in_traj_folder)
+    args.out_folder = prepare_output_folder(
+        args.out_folder,
+        args.in_traj_folder,
+        reference_folders=(getattr(args, key, None) for key in REFERENCE_PATH_KEYS),
+    )
     paths = SceneArtifacts.for_frame(args.out_folder, args.frame_num)
     if any(args.out_folder.glob(f"*_{args.frame_num:05d}.*")):
         raise FileExistsError("该圈的产物已存在，请使用新的输出目录")
