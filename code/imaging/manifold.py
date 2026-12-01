@@ -551,7 +551,12 @@ def _initialize_surface(args, trajectory, frames, image, device, xp, stages):
     stages["multiview_surface_initialization_seconds"] = (
         time.monotonic() - stage_started
     )
-    return baseline, initial, fields, initialization
+    native_bins = slice(None, None, args.coarse_oversample)
+    heatmap = {
+        "rf_heatmap": np.ascontiguousarray(coarse["amplitude"][native_bins]),
+        "rf_heatmap_range_m": np.ascontiguousarray(coarse["range_m"][native_bins]),
+    }
+    return heatmap, baseline, initial, fields, initialization
 
 
 def reconstruct(args, trajectory):
@@ -578,7 +583,7 @@ def reconstruct(args, trajectory):
     xp = backend(args.backend)
     device = torch.device("cpu" if xp is np else "cuda")
     stages = {}
-    baseline, initial, fields, initialization = _initialize_surface(
+    heatmap, baseline, initial, fields, initialization = _initialize_surface(
         args, trajectory, frames, image, device, xp, stages
     )
     stage_started = time.monotonic()
@@ -658,6 +663,7 @@ def reconstruct(args, trajectory):
     result = {
         **baseline,
         **normal_fields,
+        **heatmap,
         "points_m": points.astype(np.float32),
         "world_points_m": (points @ anchor[:3, :3].T + anchor[:3, 3]).astype(
             np.float32

@@ -92,8 +92,8 @@ Figure 8 风格的零高度带俯视图直接从相同的三维点云取
 
 同目录还保存：
 
-- `scene_00002.npz`：RF-only 固定预测，包括当前/原方法距离与点、回波法线、
-  支持、相干性、反射估计、局部曲面参数、逐采样位姿和原始轨迹。
+- `scene_00002.npz`：RF-only 固定预测，包括目标圈三维 RF 热图、当前/原方法距离与点、
+  回波法线、支持、相干性、反射估计、局部曲面参数、逐采样位姿和原始轨迹。
 - `scene_00002.ply`：当前统一表面的点、强度和支持标记，排除重复方位列。
 - `report_00002.json`：格式、配置、源码/输入指纹、预测 SHA256、采样区间、
   RF 验收历史、法线来源、耗时、限制及产物清单。
@@ -168,12 +168,17 @@ RF 验收通过不意味着激光几何误差改善。
 
 | 固定预测字段 | 形状 |
 |---|---|
+| `rf_heatmap` | `(R,64,W)`，按距离、俯仰、方位排列的线性 RF 幅度 |
+| `rf_heatmap_range_m` | `(R,)`，热图第一轴对应的距离（米） |
 | `predicted_range_m`、`panoradar_range_m` | `(64,W)` |
 | `points_m`、`panoradar_points_m`、`world_points_m` | `(64,W,3)` |
 | `pred_rhs` | `(3,64,W)` |
 | `normal_comparison` | `(64,W,3)`，RF 坐标系朝外法线 |
 | `normal_defined`、`normal_valid`、`surface_valid` | `(64,W)`，标记不删除主评分像素 |
 | `world_from_platform`、`initial_world_from_platform` | 同一组逐实际采样位姿，后者用于兼容旧产物格式 |
+
+`rf_heatmap[i]` 是 `rf_heatmap_range_m[i]` 对应的全景幅度切片。保存目标圈选面前的
+原生距离 FFT 格点，`R` 等于波形的 ADC 采样数。PanoData 的热图为 `(256,64,512)`。
 
 世界坐标依赖输入或积分轨迹的基准，不自动等于地理坐标。
 
