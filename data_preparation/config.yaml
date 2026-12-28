@@ -1,0 +1,13 @@
+# 采集目录，或包含多个采集目录的父目录。相对路径以本配置所在目录为基准
+input_dir: /mnt/car_dev/lsq_data
+
+# 拼接在每个采集目录下，开头的 / 会忽略。输出 preparation_data.bag 和 preparation_alignment.jsonl，已有结果则跳过提取
+output_dir: /data_preparation/
+
+# 非 IMU 话题的软对齐帧数，须为正整数。奇数保留最近帧，偶数跳过最近帧
+# 从最近帧前后分别取 n // 2 帧。边界截断，缺帧时不从另一侧补齐
+n: 1
+
+# null 提取 bag 中所有话题，也可写成 ROS 话题名称列表，例如 [/odom, /lidar_imu]
+# 选中的 sensor_msgs/Imu 话题使用 (上一雷达帧时间, 当前雷达帧时间]，不受 n 限制
+topics: null
