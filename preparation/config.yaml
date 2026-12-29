@@ -1,0 +1,55 @@
+radar:
+  # xWR1843 OOB, non-interleaved RX, two LVDS lanes. The decoder uses positive range FFT bins.
+  iq_layout: qqii
+  tx_order: [0, 2]
+  rx_channels: [0, 1, 2, 3]
+  adc_samples: 256
+  start_hz: 77000000000.0
+  slope_hz_s: 60012000000000.0
+  sample_rate_hz: 4400000.0
+  adc_start_s: 0.000006
+  chirp_period_s: 0.000072
+  # Right, forward, up, relative to the eight-pair phase centre.
+  tx_z_m: [0.00214487125, 0.00974493225]
+  rx_z_m: [-0.00879490875, -0.00689486175, -0.00499480875, -0.00309489475]
+  # Optional circuit phase offsets in TX-major RX order. Zero uses nominal channel calibration.
+  channel_phase_deg: [0, 0, 0, 0, 0, 0, 0, 0]
+  axis_body_m: [0.0074229401992701475, -0.23651798162128798, 0.24181466875000002]
+  home_offset_m: [-0.03243819896187462, -0.06836673474565052, 0.0]
+  # Rotating-mount calibration in data_init/config_hdu/calibration/sensor_extrinsics.yaml.
+  axis_unit_body: [-0.009752779149, 0.009874688889, 0.999903682271]
+  home_orientation_xyzw: [-0.005428557221, 0.004323150613, 0.992893910060, 0.118800355641]
+  motor_home_deg: 272.5
+  motor_sign: -1
+  # Query the motor or pose clock at ADC time plus the corresponding offset.
+  motor_time_offset_s: 0.0
+  pose_time_offset_s: 0.0
+  max_motor_gap_s: 0.15
+  max_pose_gap_s: 0.12
+
+imaging:
+  azimuth_bins: 180
+  elevation_bins: 13
+  elevation_limit_deg: 38.0
+  range_min_m: 0.35
+  range_max_m: 5.49
+  range_step_m: 0.043
+  beam_half_width_deg: 23.0
+  fft_size: 1024
+  frame_stride: 2
+  range_block_bins: 16
+
+material:
+  azimuth_stride: 3
+  elevation_stride: 3
+  range_stride: 2
+  peaks_per_ray: 2
+  min_coherence: 0.15
+  min_peak_to_background: 2.0
+  min_view_span_deg: 2.0
+
+training:
+  azimuths_per_step: 10
+  min_peak_to_background: 1.5
+  min_peak_fraction: 0.2
+  echo_regularization: 0.15
