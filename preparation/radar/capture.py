@@ -179,3 +179,12 @@ class Capture(RadarRecording):
         rx = centre[:, :, None, :] + up[:, :, None, :] * np.asarray(self.radar["rx_z_m"])[None, None, :, None]
         echo = self.decode(rows).reshape(-1, *self.shape[1:])
         return Sweep(self.frame_indices[rows], self.times[rows], interval, chirp_times, echo, tx, rx, heading, origin, mid_rotation)
+
+
+def signature(capture):
+    return {
+        **{key: capture.radar[key] for key in (
+            "tx_order", "rx_channels", "adc_samples", "start_hz", "slope_hz_s", "sample_rate_hz", "adc_start_s",
+        )},
+        "loops": capture.timeline.loops, "chirp_period_s": capture.timeline.chirp_period_s,
+    }

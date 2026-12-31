@@ -1,6 +1,15 @@
+在仓库根目录使用 ROS1 环境运行预处理：
+
 ```bash
-./data_init/prepare.py
+/usr/bin/python3 -m data_init 或
+./data_init/__main__.py
 ```
+
+也可直接执行 `./data_init/__main__.py`。
+
+- `pipeline.py` 读取配置、调度采集处理并提交输出。
+- `radar.py`、`sweeps.py` 和 `radar_bundle.py` 负责读取雷达帧、选取完整圈和写入雷达产物。
+- `bag_processing.py` 负责裁剪 ROS bag 并建立跨传感器时间索引。`ros_export/` 负责点云和 IMU 导出，默认外参位于仓库根目录的 `config_hdu/calibration/sensor_extrinsics.yaml`。
 
 配置中的 `input_dir` 指向新格式采集目录或其父目录。原始输入包括 `adc_data_Raw_*.bin`、`radar_config.yaml`、`radar_frames.csv` 和电机时钟及事件记录。程序根据配对的 I、S 事件和电机角度轨迹选择稳态完整 HOME 圈，按雷达 ADC 中点对齐其他传感器。`rotation` 配置圈周期容差、电机时钟校正量和允许的最大电机采样间隙。
 

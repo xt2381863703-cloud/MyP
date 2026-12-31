@@ -130,7 +130,7 @@ class PreparedRadarTimeline(RadarFrames):
         binary = directory / RADAR_NAME
         metadata_path = directory / "adc_data.json"
         if not binary.is_file() or not metadata_path.is_file():
-            raise ValueError(f"{directory} 缺少裁剪后的雷达产物，请先运行 data_init/prepare.py")
+            raise ValueError(f"{directory} 缺少裁剪后的雷达产物，请先运行 /usr/bin/python3 -m data_init")
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         if metadata.get("radar_bin") != RADAR_NAME or "sweep_intervals_ns" not in metadata:
             raise ValueError(f"{metadata_path} 缺少 data_init 写入的 BIN 或转圈索引")

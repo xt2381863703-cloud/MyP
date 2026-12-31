@@ -194,3 +194,14 @@ class Imager:
             torch.cat(items) if items else amplitude.new_empty((0,) + shape)
             for items, shape in zip(values, ((3,), (3,), (), (), (), ()))
         ))
+
+
+def radar_grid(imager, sweep):
+    return {
+        "azimuth_rad": imager.azimuth.cpu().numpy(),
+        "elevation_rad": imager.elevation.cpu().numpy(),
+        "range_m": imager.ranges.cpu().numpy(),
+        "origin_world_m": sweep.origin_world,
+        "rotation_world_from_grid": sweep.rotation_world,
+        "sweep_interval_ns": sweep.interval,
+    }

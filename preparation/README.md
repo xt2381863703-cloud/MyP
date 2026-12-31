@@ -8,9 +8,10 @@
 
 ## 代码目录
 
-- `radar/` 负责读取预处理回波、解码 ADC 和 RF 成像。
+- `__main__.py` 解析命令行参数并分发命令。
+- `radar/` 负责读取预处理回波、解码 ADC 和 RF 成像，重建流程在 `radar/reconstruction.py`。
 - `pose/` 负责平台运动估计、位姿插值和坐标变换。
-- `learning/` 负责回波增强、几何监督、评估和材质分类。
+- `learning/` 负责回波增强、几何监督、训练、离线评估和材质分类。训练与评估入口分别调用 `learning/training.py` 和 `learning/evaluation.py`。
 - `io/` 负责输出文件写入。
 
 ## 采集与输入

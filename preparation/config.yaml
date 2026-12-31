@@ -15,7 +15,7 @@ radar:
   channel_phase_deg: [0, 0, 0, 0, 0, 0, 0, 0]
   axis_body_m: [0.0074229401992701475, -0.23651798162128798, 0.24181466875000002]
   home_offset_m: [-0.03243819896187462, -0.06836673474565052, 0.0]
-  # Rotating-mount calibration in data_init/config_hdu/calibration/sensor_extrinsics.yaml.
+  # Rotating-mount calibration in the repository-root config_hdu/calibration/sensor_extrinsics.yaml.
   axis_unit_body: [-0.009752779149, 0.009874688889, 0.999903682271]
   home_orientation_xyzw: [-0.005428557221, 0.004323150613, 0.992893910060, 0.118800355641]
   motor_home_deg: 272.5
