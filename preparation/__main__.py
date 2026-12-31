@@ -143,7 +143,8 @@ def reconstruct(args, config):
     data["rf_amplitude"] = imager.image(measured, azimuths).cpu().numpy()
     data.update({
         "scattering_profile": json.dumps({
-            **{key: config[key] for key in ("radar", "imaging", "material")}, "motor_angle_correction_deg": correction,
+            **{key: config[key] for key in ("radar", "imaging", "material")},
+            "motor_angle_correction_deg": correction, "echo_background": "mean_over_complete_rotations",
         }, sort_keys=True),
         "motor_angle_correction_deg": correction,
         "scattering_xyz_world_m": material.points.cpu().numpy() @ sweep.rotation_world.T + sweep.origin_world,

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 import yaml
@@ -128,12 +129,26 @@ class RadarRecording:
             raise ValueError("雷达、电机与运动传感器没有共同覆盖的完整转圈")
         return np.column_stack((edges[:-1], edges[1:]))
 
-    def decode(self, rows):
-        pairs = self.adc[rows].reshape(len(rows), self.ntx, self.nrx, -1, 4).astype(np.float32)
+    def unpack(self, adc_words):
+        pairs = adc_words.reshape(len(adc_words), self.ntx, self.nrx, -1, 4).astype(np.float32)
         layout = self.radar["iq_layout"]
         real = pairs[..., [i for i, part in enumerate(layout) if part == "i"]]
         imag = pairs[..., [i for i, part in enumerate(layout) if part == "q"]]
-        return ((real + 1j * imag) / 32768).reshape(len(rows), self.ntx, self.nrx, self.radar["adc_samples"])
+        return ((real + 1j * imag) / 32768).reshape(len(adc_words), self.ntx, self.nrx, self.radar["adc_samples"])
+
+    @cached_property
+    def sensor_background(self):
+        # Returns fixed in the sensor frame remain phase-aligned across full rotations.
+        start, end = self.covered_frames(self.times[0], self.times[-1])
+        turns = self.full_turns(start, end)
+        first, last = np.searchsorted(self.times, [turns[0, 0], turns[-1, 1]])
+        if last - first < 2:
+            raise ValueError("完整转圈内没有足够的 ADC 帧用于估计雷达固定杂波")
+        mean_words = self.adc[first:last].mean(axis=0, keepdims=True, dtype=np.float64)
+        return self.unpack(mean_words)[0]
+
+    def decode(self, rows):
+        return self.unpack(self.adc[rows]) - self.sensor_background
 
     def motor_at(self, times, correction_deg=0.0):
         motor_query = times + self.motor_offset
