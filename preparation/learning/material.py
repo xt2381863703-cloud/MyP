@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .output import new_output
+from ..io.output import new_output
 
 
 UNKNOWN = "unknown"

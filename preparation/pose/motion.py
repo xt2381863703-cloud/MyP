@@ -4,9 +4,9 @@ from io import TextIOWrapper
 
 import numpy as np
 
-from .capture import C, RadarRecording
+from ..radar.capture import C, RadarRecording
 from .geometry import POSE_COLUMNS, PoseTrack, multiply_quaternions, quaternion_matrix
-from .output import new_output
+from ..io.output import new_output
 
 
 def cumulative_integral(values, timestamps_s):
@@ -27,6 +27,8 @@ class InertialTrack:
     @classmethod
     def read(cls, args):
         with np.load(args.imu, allow_pickle=False) as source:
+            if "sensor_source" not in source or source["sensor_source"].item() != "independent_imu":
+                raise ValueError("位姿估计需要标明 sensor_source=independent_imu 的独立 IMU；JT128 IMU 用于离线对齐")
             stamps = source["timestamp_ns"] - round(args.imu_time_offset_s * 1e9)
             acceleration = source["acceleration_body_m_s2"]
             gyro = source["angular_velocity_body_rad_s"]
@@ -188,18 +190,15 @@ def doppler_observations(recording, imu, intervals, correction):
     window_indices = pair_padding + window_centres[:, None] + np.arange(-half_window, half_window + 1)
     observations = []
     for begin, end in intervals:
-        first, last = np.searchsorted(recording.times, [begin, end])
-        rows = np.arange(max(0, first - pair_padding), min(len(recording.times), last + pair_padding))
-        time = recording.times[rows] + recording.tx_delay[0]
+        padding_ns = round(pair_padding * nominal_dt * 1e9)
+        rows = recording.timeline.rows_between(begin - padding_ns, end + padding_ns)
+        time = recording.timeline.chirp_times[rows, 0, 0]
         valid = (time >= imu.attitude.times[0]) & (time <= imu.attitude.times[-1])
-        valid &= (time + recording.motor_offset >= recording.motor_times[0]) & (
-            time + recording.motor_offset <= recording.motor_times[-1]
-        )
         rows, time = rows[valid], time[valid]
         if len(rows) <= 2 * pair_padding + 1:
             continue
         median_dt = np.median(np.diff(time))
-        echo = recording.decode(rows)[:, 0]
+        echo = recording.decode(rows)[:, 0, 0]
         spectrum = np.fft.fft((echo - echo.mean(axis=-1, keepdims=True)) * window, axis=-1)[:, :, :samples // 2]
         spectrum *= channel[None, :, None]
         peaks = range_peaks(spectrum, bins, max(1, int(0.012e9 / median_dt)))
@@ -329,7 +328,8 @@ def fused_positions(imu, observations, period, dimensions):
 def estimate_poses(args, config):
     imu = InertialTrack.read(args)
     recording = RadarRecording(args.capture, config)
-    intervals = recording.full_turns(*recording.covered_frames(imu.attitude.times[0], imu.attitude.times[-1]))
+    sweep_ids = recording.covered_sweeps(imu.attitude.times[0], imu.attitude.times[-1])
+    intervals = recording.timeline.intervals[sweep_ids]
     period = float(np.median(intervals[:, 1] - intervals[:, 0]) * 1e-9)
     observations = doppler_observations(recording, imu, intervals, args.motor_angle_correction_deg)
     dimensions = 2 if args.translation == "planar" else 3

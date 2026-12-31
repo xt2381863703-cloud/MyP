@@ -1,18 +1,10 @@
 import csv
 from dataclasses import dataclass
-from decimal import Decimal
 
 import numpy as np
 
 
 POSE_COLUMNS = ("timestamp_ns", "x", "y", "z", "qx", "qy", "qz", "qw")
-
-
-def timestamp_ns(value):
-    ns = Decimal(value) * 1_000_000_000
-    if not ns.is_finite() or ns != ns.to_integral_value():
-        raise ValueError(f"无效时间戳 {value}")
-    return int(ns)
 
 
 def read_columns(path, names, converters):
@@ -41,12 +33,6 @@ def quaternion_matrix(quat):
 def multiply_quaternions(left, right):
     xyz = left[3] * right[:3] + right[3] * left[:3] + np.cross(left[:3], right[:3])
     return np.r_[xyz, left[3] * right[3] - left[:3] @ right[:3]]
-
-
-def yaw_matrix(angle):
-    c, s = np.cos(angle), np.sin(angle)
-    zero, one = np.zeros_like(c), np.ones_like(c)
-    return np.stack((c, -s, zero, s, c, zero, zero, zero, one), axis=-1).reshape(angle.shape + (3, 3))
 
 
 def axis_rotation(angle, axis):

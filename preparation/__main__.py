@@ -5,21 +5,23 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .capture import Capture, read_config
-from .enhancement import EchoEnhancer
-from .geometry import PoseTrack
-from .imaging import Imager, SCATTER_FEATURES
-from .output import new_output, new_outputs
+from .radar.capture import Capture, read_config
+from .learning.enhancement import EchoEnhancer
+from .pose.geometry import PoseTrack
+from .radar.imaging import Imager, SCATTER_FEATURES
+from .io.output import new_output, new_outputs
 
 
 CONFIG_PATH = Path(__file__).with_name("config.yaml")
 
 
-def signature(config):
-    radar = config["radar"]
-    return {key: radar[key] for key in (
-        "tx_order", "rx_channels", "adc_samples", "start_hz", "slope_hz_s", "sample_rate_hz", "chirp_period_s",
-    )}
+def signature(capture):
+    return {
+        **{key: capture.radar[key] for key in (
+            "tx_order", "rx_channels", "adc_samples", "start_hz", "slope_hz_s", "sample_rate_hz", "adc_start_s",
+        )},
+        "loops": capture.timeline.loops, "chirp_period_s": capture.timeline.chirp_period_s,
+    }
 
 
 def radar_grid(imager, sweep):
@@ -34,7 +36,7 @@ def radar_grid(imager, sweep):
 
 
 def sample_geometry(sample, config, device, correction=0.0):
-    from .supervision import lidar_depth
+    from .learning.supervision import lidar_depth
 
     directory, poses, lidar, index = sample
     capture = Capture(Path(directory), Path(poses), config)
@@ -50,7 +52,7 @@ def sample_geometry(sample, config, device, correction=0.0):
 
 @torch.no_grad()
 def fit_motor_angle(samples, config, device):
-    from .supervision import registration_support
+    from .learning.supervision import registration_support
 
     if len({(Path(sample[0]).resolve(), int(sample[3])) for sample in samples}) < 2:
         raise ValueError("电机角度拟合需要至少两个不同的训练转圈")
@@ -112,18 +114,18 @@ def fit_motor_angle(samples, config, device):
 
 @torch.inference_mode()
 def reconstruct(args, config):
+    capture = Capture(args.capture, args.poses, config)
     ckpt = None
     correction = args.motor_angle_correction_deg or 0.0
     if args.checkpoint:
         ckpt = torch.load(args.checkpoint, map_location=args.device, weights_only=True)
-        if ckpt.get("format") != 1 or ckpt.get("radar") != signature(config) or ckpt.get("features") != list(SCATTER_FEATURES):
+        if ckpt.get("format") != 2 or ckpt.get("radar") != signature(capture) or ckpt.get("features") != list(SCATTER_FEATURES):
             raise ValueError("检查点与当前的雷达波形、通道或散射特征版本不匹配")
         correction = float(ckpt.get("motor_angle_correction_deg", 0))
         if not np.isfinite(correction) or abs(correction) > 34:
             raise ValueError("检查点的电机角度修正无效")
         if args.motor_angle_correction_deg is not None and args.motor_angle_correction_deg != correction:
             raise ValueError("手动电机角度修正须与检查点保存的修正一致")
-    capture = Capture(args.capture, args.poses, config)
     sweep = capture.sweep(args.sweep, correction)
     imager = Imager(config, sweep, args.device)
     measured = imager.spectrum(imager.echo)
@@ -144,6 +146,7 @@ def reconstruct(args, config):
     data.update({
         "scattering_profile": json.dumps({
             **{key: config[key] for key in ("radar", "imaging", "material")},
+            "capture_waveform": signature(capture),
             "motor_angle_correction_deg": correction, "echo_background": "mean_over_complete_rotations",
         }, sort_keys=True),
         "motor_angle_correction_deg": correction,
@@ -158,12 +161,15 @@ def reconstruct(args, config):
     with new_outputs(paths) as streams:
         np.savez(streams[0], **data)
         if args.echo_output:
-            np.savez(streams[1], echo=echo.cpu().numpy(), frame_index=sweep.frame_indices, timestamp_ns=sweep.times)
+            np.savez(
+                streams[1], echo=echo.cpu().numpy().reshape(len(sweep.times), *capture.shape),
+                frame_index=sweep.frame_indices, timestamp_ns=sweep.times, chirp_mid_ns=sweep.chirp_times,
+            )
     print(f"RF 网格 {data['rf_amplitude'].shape}，散射观测 {len(material.points)}，已写入 {args.output}")
 
 
 def train(args, config):
-    from .supervision import boundary_pairs, geometry_loss
+    from .learning.supervision import boundary_pairs, geometry_loss
 
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
@@ -174,11 +180,16 @@ def train(args, config):
     model.train()
     correction = fit_motor_angle(args.sample, config, args.device) if args.fit_motor_angle else (args.motor_angle_correction_deg or 0.0)
     print(f"训练使用电机角度修正 {correction:.2f}°", flush=True)
+    waveform = None
     updates = 0
     for epoch in range(args.epochs):
         for sample in rng.permutation(len(args.sample)):
             capture_dir, _, _, index = args.sample[sample]
-            _, imager, target = sample_geometry(args.sample[sample], config, args.device, correction)
+            capture, imager, target = sample_geometry(args.sample[sample], config, args.device, correction)
+            current = signature(capture)
+            if waveform is not None and waveform != current:
+                raise ValueError("训练样本的雷达波形不一致")
+            waveform = current
             usable = np.flatnonzero(np.isfinite(target).any(axis=1))
             if not len(usable):
                 print(f"{capture_dir} 转圈 {index} 无有效激光监督，跳过", flush=True)
@@ -218,7 +229,7 @@ def train(args, config):
         raise ValueError("没有完成任何训练更新，未生成检查点")
     with new_output(args.output) as stream:
         torch.save({
-            "format": 1, "radar": signature(config), "features": list(SCATTER_FEATURES),
+            "format": 2, "radar": waveform, "features": list(SCATTER_FEATURES),
             "motor_angle_correction_deg": correction,
             "material_conditioning": not args.geometry_only, "model": model.state_dict(),
         }, stream)
@@ -226,7 +237,7 @@ def train(args, config):
 
 
 def evaluate(args, config):
-    from .supervision import image_metrics, lidar_depth
+    from .learning.supervision import image_metrics, lidar_depth
 
     poses = PoseTrack.read(args.poses, config["radar"]["max_pose_gap_s"])
     with np.load(args.output_file, allow_pickle=False) as source:
@@ -246,7 +257,7 @@ def main():
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     commands = parser.add_subparsers(dest="command", required=True)
     motion = commands.add_parser("estimate-poses", help="用原始回波和独立 IMU 估计平台位姿")
-    motion.add_argument("--capture", type=Path, required=True)
+    motion.add_argument("--capture", type=Path, required=True, help="data_init 产物目录或其采集父目录")
     motion.add_argument("--imu", type=Path, required=True)
     motion.add_argument("--output", type=Path, required=True)
     motion.add_argument("--translation", choices=("planar", "spatial"), required=True)
@@ -257,7 +268,7 @@ def main():
     index = commands.add_parser("sweeps", help="查看雷达、电机和位姿共同覆盖的整圈")
     generate = commands.add_parser("reconstruct", help="由雷达和独立位姿生成 RF 反射体")
     for command in (index, generate):
-        command.add_argument("--capture", type=Path, required=True)
+        command.add_argument("--capture", type=Path, required=True, help="data_init 产物目录或其采集父目录")
         command.add_argument("--poses", type=Path, required=True)
     generate.add_argument("--sweep", type=int, required=True)
     generate.add_argument("--output", type=Path, required=True)
@@ -298,20 +309,20 @@ def main():
     if correction is not None and (not np.isfinite(correction) or abs(correction) > 34):
         parser.error("--motor-angle-correction-deg 必须在 ±34 度内")
     if args.command == "train-material":
-        from .material import train_material
+        from .learning.material import train_material
 
         if not 0 < args.min_view_span_deg <= 180 or not 0 <= args.min_confidence <= 1:
             parser.error("材质观测覆盖角必须在 (0,180] 内，可信度须在 [0,1] 内")
         train_material(args.sample, args.output, np.deg2rad(args.min_view_span_deg), args.min_confidence)
         return
     if args.command == "classify-material":
-        from .material import classify_material
+        from .learning.material import classify_material
 
         classify_material(args.rf, args.model, args.output)
         return
     config = read_config(args.config)
     if args.command == "estimate-poses":
-        from .motion import estimate_poses
+        from .pose.motion import estimate_poses
 
         if (
             not np.isfinite([args.stationary_start_s, args.stationary_duration_s, args.imu_time_offset_s]).all()
@@ -323,7 +334,7 @@ def main():
         estimate_poses(args, config)
     elif args.command == "sweeps":
         capture = Capture(args.capture, args.poses, config)
-        for sweep, (start, end) in enumerate(capture.intervals):
+        for sweep, (start, end) in zip(capture.sweep_ids, capture.intervals):
             print(f"{sweep}\t{start}\t{end}")
     elif args.command == "reconstruct":
         if args.echo_output and args.echo_output.resolve() == args.output.resolve():

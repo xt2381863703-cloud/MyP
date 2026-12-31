@@ -8,7 +8,6 @@ radar:
   slope_hz_s: 60012000000000.0
   sample_rate_hz: 4400000.0
   adc_start_s: 0.000006
-  chirp_period_s: 0.000072
   # Right, forward, up, relative to the eight-pair phase centre.
   tx_z_m: [0.00214487125, 0.00974493225]
   rx_z_m: [-0.00879490875, -0.00689486175, -0.00499480875, -0.00309489475]
@@ -21,10 +20,8 @@ radar:
   home_orientation_xyzw: [-0.005428557221, 0.004323150613, 0.992893910060, 0.118800355641]
   motor_home_deg: 272.5
   motor_sign: -1
-  # Query the motor or pose clock at ADC time plus the corresponding offset.
-  motor_time_offset_s: 0.0
+  # Query the pose clock at ADC time plus this offset.
   pose_time_offset_s: 0.0
-  max_motor_gap_s: 0.15
   max_pose_gap_s: 0.12
 
 imaging:
