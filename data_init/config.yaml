@@ -8,9 +8,9 @@ output_dir: /data_init/
 # 从最近帧前后分别取 n // 2 帧。边界截断，缺帧时不从另一侧补齐
 n: 1
 
-# null 提取 bag 中所有话题，也可写成 ROS 话题名称列表，例如 [/odom, /lidar_imu]
-# IMU 和 /point_cloud_raw 按时间区间对齐，不受 n 限制
-topics: null
+# 排除的话题列表，例如 [/tf, /odom]。null 或 [] 提取 bag 中所有话题
+# 未排除的 IMU 和 /point_cloud_raw 按时间区间对齐，不受 n 限制
+topics: [/tf]
 
 rotation:
   turn_period_tolerance: 0.02
@@ -23,3 +23,5 @@ timing:
   lidar_offset_s: null
   lidar_imu_delay_s: null
   camera_max_delta_s: 0.010
+  # 单帧降采样前的无效逐点时间比例上限，0.30 表示 30%
+  lidar_max_invalid_time_ratio: 0.30

@@ -14,6 +14,7 @@ from ..radar_hardware import EXTRINSICS_NAME, HARDWARE_CONFIG_DIR
 
 TIMING_CONFIG = Path(__file__).resolve().parents[1] / "config.yaml"
 EXTRINSICS = HARDWARE_CONFIG_DIR / "calibration" / EXTRINSICS_NAME
+DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO = 0.30
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class SensorTiming:
     lidar_offset_ns: Optional[int]
     lidar_imu_delay_ns: Optional[int]
     camera_max_delta_ns: int
+    lidar_max_invalid_time_ratio: float = DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO
 
     @classmethod
     def read(cls, settings):
@@ -36,8 +38,12 @@ class SensorTiming:
         delay = nanos("lidar_imu_delay_s")
         if delay is not None and delay < 0:
             raise ValueError("timing.lidar_imu_delay_s 必须非负")
+        ratio = settings.get("lidar_max_invalid_time_ratio", DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO)
+        if type(ratio) not in (int, float) or not 0 <= ratio <= 1:
+            raise ValueError("timing.lidar_max_invalid_time_ratio 必须为 [0, 1] 范围内的数值")
         return cls(
             nanos("camera_offset_s"), nanos("lidar_offset_s"), delay, nanos("camera_max_delta_s", 1e-9),
+            ratio,
         )
 
     @property
@@ -68,11 +74,29 @@ def lidar_points(msg):
     return np.ndarray((msg.height, msg.width), dtype=dtype, buffer=msg.data, strides=(msg.row_step, msg.point_step))
 
 
-def lidar_array(msg, stride):
-    points = lidar_points(msg)[:, ::stride].reshape(-1)
+def valid_lidar_time_mask(timestamps, max_invalid_ratio=DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO):
+    valid = np.isfinite(timestamps) & (timestamps > 0)
+    valid_count = np.count_nonzero(valid)
+    if not valid_count:
+        raise ValueError("点云扫描没有有效的逐点时间戳")
+    invalid_count = valid.size - valid_count
+    invalid_ratio = invalid_count / valid.size
+    if invalid_ratio > max_invalid_ratio:
+        raise ValueError(
+            f"单帧点云无效时间戳比例 {invalid_ratio:.2%}（{invalid_count}/{valid.size}），"
+            f"超过 {max_invalid_ratio:.2%}"
+        )
+    return valid
+
+
+def lidar_array(msg, stride, max_invalid_ratio=DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO):
+    points = lidar_points(msg)
+    valid_time = valid_lidar_time_mask(points["timestamp"], max_invalid_ratio)
+    valid_time = valid_time[:, ::stride].reshape(-1)
+    points = points[:, ::stride].reshape(-1)
     xyz = np.column_stack((points["x"], points["y"], points["z"]))
     time = points["timestamp"]
-    valid = np.isfinite(xyz).all(axis=1) & np.isfinite(time) & (time > 0)
+    valid = np.isfinite(xyz).all(axis=1) & valid_time
     header_s = msg.header.stamp.to_sec()
     if not np.any(valid) or not np.all(np.abs(time[valid] - header_s) < 1):
         raise ValueError("点云的逐点时间戳必须与 ROS 帧时间位于同一时钟，偏差小于 1 秒")
@@ -87,7 +111,7 @@ def export_lidar(bag, args, output, intervals=None):
     for _, msg, _ in bag.read_messages(topics=[args.topic]):
         if msg._type != "sensor_msgs/PointCloud2" or msg.header.frame_id != args.child_frame:
             raise ValueError(f"{args.topic} 必须是 frame_id={args.child_frame} 的 sensor_msgs/PointCloud2")
-        stamp, xyz = lidar_array(msg, args.stride)
+        stamp, xyz = lidar_array(msg, args.stride, args.timing.lidar_max_invalid_time_ratio)
         if intervals is not None:
             aligned = stamp + offset
             index = np.searchsorted(intervals[:, 0], aligned, side="right") - 1

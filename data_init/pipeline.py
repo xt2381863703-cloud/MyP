@@ -36,13 +36,13 @@ def read_config():
     n = config["n"]
     if type(n) is not int or n < 1:
         raise ValueError("n 必须是正整数")
-    topics = config["topics"]
-    if topics is not None:
-        if not isinstance(topics, list) or any(
-            not isinstance(topic, str) or not topic.strip() for topic in topics
+    excluded_topics = config["topics"]
+    if excluded_topics is not None:
+        if not isinstance(excluded_topics, list) or any(
+            not isinstance(topic, str) or not topic.strip() for topic in excluded_topics
         ):
             raise ValueError("topics 必须为 null 或由非空话题名组成的列表")
-        if len(topics) != len(set(topics)):
+        if len(excluded_topics) != len(set(excluded_topics)):
             raise ValueError("topics 不能包含重复话题")
     config["timing"] = SensorTiming.read(config["timing"])
     config["rotation"] = RotationSettings.read(config["rotation"])
@@ -67,7 +67,7 @@ def find_file(capture, pattern):
     return matches[0]
 
 
-def prepare_capture(capture, output, n, topics, rotation, timing, hardware=None):
+def prepare_capture(capture, output, n, excluded_topics, rotation, timing, hardware=None):
     source_bag = find_file(capture, "*.bag")
     timeline = RawRadarTimeline(capture, rotation, hardware)
     rows = np.flatnonzero(timeline.sweep_ids >= 0)
@@ -76,7 +76,7 @@ def prepare_capture(capture, output, n, topics, rotation, timing, hardware=None)
     ranges = [(int(group[0, 0]), int(group[-1, 1])) for group in groups]
     write_radar_bundle(capture, output, timeline, rows, ranges)
     messages, policies = extract_bag(
-        source_bag, output / BAG_NAME, topics, ranges, timing,
+        source_bag, output / BAG_NAME, excluded_topics, ranges, timing,
     )
     files = [BAG_NAME, *RADAR_FILES]
     exports = [(topic, name) for topic, name in SENSOR_EXPORTS if messages.get(topic)]

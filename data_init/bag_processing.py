@@ -1,5 +1,6 @@
 import json
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from itertools import accumulate
 from typing import NamedTuple, Optional
 
@@ -7,7 +8,7 @@ import numpy as np
 import rosbag
 
 from .radar import RADAR_NAME
-from .ros_export import lidar_points
+from .ros_export import DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO, lidar_points, valid_lidar_time_mask
 
 
 IMU_TYPE = "sensor_msgs/Imu"
@@ -39,11 +40,9 @@ def topic_policy(topic, msg_type, timing):
     return "nearest", "header_or_bag_time", 0
 
 
-def scan_times(msg, header_time):
+def scan_times(msg, header_time, max_invalid_ratio=DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO):
     times = lidar_points(msg)["timestamp"]
-    valid = np.isfinite(times) & (times > 0)
-    if not valid.any():
-        raise ValueError("/point_cloud_raw 包含无有效逐点时间的扫描")
+    valid = valid_lidar_time_mask(times, max_invalid_ratio)
     start = round(float(times[valid].min()) * 1e9)
     end = round(float(times[valid].max()) * 1e9)
     if max(abs(start - header_time), abs(end - header_time)) >= 1_000_000_000:
@@ -51,8 +50,9 @@ def scan_times(msg, header_time):
     return start, end
 
 
-def extract_bag(source, destination, requested_topics, ranges, timing):
+def extract_bag(source, destination, excluded_topics, ranges, timing):
     starts, ends = map(list, zip(*ranges))
+    missing_headers = Counter()
 
     def overlaps(first, last):
         index = bisect_right(starts, last) - 1
@@ -60,10 +60,7 @@ def extract_bag(source, destination, requested_topics, ranges, timing):
 
     with rosbag.Bag(str(source)) as bag:
         available = bag.get_type_and_topic_info().topics
-        topics = sorted(available) if requested_topics is None else requested_topics
-        missing = sorted(set(topics).difference(available))
-        if missing:
-            raise ValueError(f"{source} 缺少话题 {', '.join(missing)}")
+        topics = sorted(set(available).difference(excluded_topics or ()))
         policies = {topic: topic_policy(topic, available[topic].msg_type, timing) for topic in topics}
         messages = {topic: [] for topic in topics}
 
@@ -78,10 +75,12 @@ def extract_bag(source, destination, requested_topics, ranges, timing):
                 scan_end = None
                 if mode == "nearest":
                     raw_stamp = header if header is not None else bag_timestamp_ns
+                    if header is None:
+                        missing_headers[topic] += 1
                 elif header is None:
                     raise ValueError(f"{topic} 缺少有效的 header.stamp")
                 elif mode == "scan_overlap":
-                    raw_stamp, raw_end = scan_times(msg, header)
+                    raw_stamp, raw_end = scan_times(msg, header, timing.lidar_max_invalid_time_ratio)
                     scan_end = raw_end + offset
                 else:
                     raw_stamp = header
@@ -102,6 +101,8 @@ def extract_bag(source, destination, requested_topics, ranges, timing):
 
     for samples in messages.values():
         samples.sort(key=lambda sample: sample.timestamp_ns)
+    for topic, count in sorted(missing_headers.items()):
+        print(f"{source}  {topic} 缺少有效 header.stamp 的消息 {count} 条，使用原始 bag 记录时间")
     return messages, policies
 
 
