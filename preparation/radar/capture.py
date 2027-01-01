@@ -15,8 +15,10 @@ C = 299_792_458.0
 def read_config(path):
     config = yaml.safe_load(path.read_text(encoding="utf-8"))
     sections = ("radar", "imaging", "material", "training")
-    if not isinstance(config, dict) or set(config) != set(sections):
-        raise ValueError(f"{path} 须使用 {sections} 四个配置段")
+    if not isinstance(config, dict) or set(config) - {"pose_estimation"} != set(sections):
+        raise ValueError(f"{path} 须包含 {sections} 四个配置段，可选 pose_estimation")
+    if "pose_estimation" in config and not isinstance(config["pose_estimation"], dict):
+        raise ValueError(f"{path} 的 pose_estimation 须为映射")
     for section in sections:
         if not isinstance(config.get(section), dict):
             raise ValueError(f"{path} 缺少 {section} 配置")

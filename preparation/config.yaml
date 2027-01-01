@@ -1,3 +1,15 @@
+pose_estimation:
+  # python -m preparation 按 data_init/config.yaml 查找已提取的采集。
+  # 读取各采集目录内由 data_init 导出的 JT128 IMU，并在同目录生成 poses.csv。
+  imu_filename: lidar_imu.npz
+  # 从第一条 IMU 采样开始计时，使用这段实测静止数据初始化姿态和陀螺仪零偏。
+  stationary_start_s: 0.0
+  stationary_duration_s: 2.0
+  # 从导出的 IMU 时间戳减去此值，补偿相对雷达时钟的剩余时差。
+  imu_time_offset_s: 0.0
+  # 对每次电机角观测加上此固定角度修正，单位为度。
+  motor_angle_correction_deg: 0.0
+
 radar:
   # Hardware, ADC decoding and mount geometry come from config_hdu.
   # Query the pose clock at ADC time plus this offset.

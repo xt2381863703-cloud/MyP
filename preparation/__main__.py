@@ -3,28 +3,98 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import yaml
+
+from data_init.paths import capture_output_dir, find_captures, read_capture_settings
+from data_init.radar import RADAR_NAME
 
 from .radar.capture import Capture, read_config
 
 
 CONFIG_PATH = Path(__file__).with_name("config.yaml")
+POSE_DEFAULTS = {
+    "stationary_start_s": 0.0,
+    "stationary_duration_s": 2.0,
+    "imu_time_offset_s": 0.0,
+    "motor_angle_correction_deg": 0.0,
+}
+
+
+def validate_motor_correction(correction):
+    if correction is not None and (not np.isfinite(correction) or abs(correction) > 34):
+        raise ValueError("电机角度修正须在 ±34 度内")
+
+
+def validate_pose_timing(args):
+    if (
+        not np.isfinite([args.stationary_start_s, args.stationary_duration_s, args.imu_time_offset_s]).all()
+        or args.stationary_start_s < 0 or args.stationary_duration_s < 0.5
+    ):
+        raise ValueError("静止段起点须非负且时长至少为 0.5 s，IMU 时差须为有限值")
+
+
+def estimate_configured_poses(config_path):
+    from .pose.motion import estimate_poses
+
+    config = read_config(config_path)
+    settings = config.get("pose_estimation", {})
+    if settings.keys() - (POSE_DEFAULTS.keys() | {"imu_filename"}):
+        raise ValueError(f"{config_path} 的 pose_estimation 只接受共享的 IMU 文件名、时序和电机角度设置")
+    imu_filename = settings.get("imu_filename", "lidar_imu.npz")
+    if not isinstance(imu_filename, str) or not imu_filename.strip() or Path(imu_filename).name != imu_filename:
+        raise ValueError("pose_estimation.imu_filename 须为提取目录下的文件名")
+    options = {key: settings.get(key, default) for key, default in POSE_DEFAULTS.items()}
+    if any(type(value) not in (int, float) for value in options.values()):
+        raise ValueError("pose_estimation 的时序和电机角度设置须为数值")
+    options = {key: float(value) for key, value in options.items()}
+    validate_pose_timing(argparse.Namespace(**options))
+    validate_motor_correction(options["motor_angle_correction_deg"])
+
+    data_settings = read_capture_settings()
+    captures = find_captures(data_settings["input_dir"])
+    jobs = []
+    missing = []
+    seen = set()
+    for capture in captures:
+        prepared = capture_output_dir(capture, data_settings["output_dir"])
+        if not (prepared / RADAR_NAME).is_file():
+            continue
+        if prepared in seen:
+            raise ValueError(f"多个采集目录共用输出目录 {prepared}")
+        seen.add(prepared)
+        args = argparse.Namespace(
+            capture=prepared, imu=prepared / imu_filename, output=prepared / "poses.csv", **options,
+        )
+        if args.output.is_symlink() or (args.output.exists() and not args.output.is_file()):
+            raise FileExistsError(f"输出路径已被占用：{args.output}")
+        if args.output.is_file():
+            print(f"已存在，跳过 {args.output}")
+        elif args.imu.is_file():
+            jobs.append(args)
+        else:
+            missing.append(str(args.imu))
+
+    if not seen:
+        raise FileNotFoundError("没有已提取的雷达产物，请先运行 /usr/bin/python3 -m data_init")
+    for args in jobs:
+        estimate_poses(args, config)
+        print(f"位姿文件已写入 {args.output}")
+    if missing:
+        raise FileNotFoundError("缺少 IMU 文件：\n" + "\n".join(missing))
 
 
 def main():
-    parser = argparse.ArgumentParser(description="旋转毫米波原始回波增强与三维 RF 成像")
+    parser = argparse.ArgumentParser(description="旋转毫米波三维 RF 成像，无参数时按配置估计位姿")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
-    commands = parser.add_subparsers(dest="command", required=True)
-    motion = commands.add_parser("estimate-poses", help="用原始回波和独立 IMU 估计平台位姿")
+    commands = parser.add_subparsers(dest="command")
+    motion = commands.add_parser("estimate-poses", help="用原始回波和 IMU 估计平台位姿")
     motion.add_argument("--capture", type=Path, required=True, help="data_init 产物目录或其采集父目录")
     motion.add_argument("--imu", type=Path, required=True)
     motion.add_argument("--output", type=Path, required=True)
-    motion.add_argument("--translation", choices=("planar", "spatial"), required=True)
-    motion.add_argument("--stationary-start-s", type=float, default=0.0)
-    motion.add_argument("--stationary-duration-s", type=float, default=2.0)
-    motion.add_argument("--imu-time-offset-s", type=float, default=0.0)
-    motion.add_argument("--motor-angle-correction-deg", type=float, default=0.0)
+    for key, default in POSE_DEFAULTS.items():
+        motion.add_argument("--" + key.replace("_", "-"), type=float, default=default)
     index = commands.add_parser("sweeps", help="查看雷达、电机和位姿共同覆盖的整圈")
-    generate = commands.add_parser("reconstruct", help="由雷达和独立位姿生成 RF 反射体")
+    generate = commands.add_parser("reconstruct", help="由雷达和平台位姿生成 RF 反射体")
     for command in (index, generate):
         command.add_argument("--capture", type=Path, required=True, help="data_init 产物目录或其采集父目录")
         command.add_argument("--poses", type=Path, required=True)
@@ -63,9 +133,16 @@ def main():
     material_classify.add_argument("--model", type=Path, required=True)
     material_classify.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    correction = getattr(args, "motor_angle_correction_deg", None)
-    if correction is not None and (not np.isfinite(correction) or abs(correction) > 34):
-        parser.error("--motor-angle-correction-deg 必须在 ±34 度内")
+    if args.command is None:
+        try:
+            estimate_configured_poses(args.config)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, yaml.YAMLError) as error:
+            parser.exit(1, f"位姿估计失败：{error}\n")
+        return
+    try:
+        validate_motor_correction(getattr(args, "motor_angle_correction_deg", None))
+    except ValueError as error:
+        parser.error(str(error))
     if args.command == "train-material":
         from .learning.material import train_material
 
@@ -82,11 +159,10 @@ def main():
     if args.command == "estimate-poses":
         from .pose.motion import estimate_poses
 
-        if (
-            not np.isfinite([args.stationary_start_s, args.stationary_duration_s, args.imu_time_offset_s]).all()
-            or args.stationary_start_s < 0 or args.stationary_duration_s < 0.5
-        ):
-            parser.error("静止段起点须非负且时长至少为 0.5 s，IMU 时差须为有限值")
+        try:
+            validate_pose_timing(args)
+        except ValueError as error:
+            parser.error(str(error))
         if args.output.exists():
             parser.error(f"输出已存在：{args.output}")
         estimate_poses(args, config)

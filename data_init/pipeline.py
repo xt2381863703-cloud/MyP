@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import rosbag
-import yaml
 
 from .bag_processing import ALIGNMENT_FORMAT, BAG_NAME, INDEX_NAME, extract_bag, write_alignment
+from .paths import CONFIG_PATH, capture_output_dir, find_captures, read_capture_settings
 from .radar import RADAR_NAME, read_capture_hardware
 from .radar_bundle import RADAR_FILES, write_radar_bundle
 from .radar_hardware import read_hardware_config
@@ -18,21 +18,14 @@ from .ros_export import EXTRINSICS, SensorTiming, export_imu, export_lidar
 from .sweeps import RawRadarTimeline, RotationSettings
 
 
-CONFIG_PATH = Path(__file__).resolve().with_name("config.yaml")
 SENSOR_EXPORTS = (("/point_cloud_raw", "lidar.npz"), ("/lidar_imu", "lidar_imu.npz"))
 
 
 def read_config():
-    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    config = read_capture_settings()
     keys = {"input_dir", "output_dir", "n", "topics", "timing", "rotation"}
-    if not isinstance(config, dict) or set(config) != keys:
+    if set(config) != keys:
         raise ValueError(f"{CONFIG_PATH} 必须且只能包含 {', '.join(sorted(keys))}")
-    for key in ("input_dir", "output_dir"):
-        value = config[key]
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{key} 必须是非空路径")
-    config["input_dir"] = (CONFIG_PATH.parent / Path(config["input_dir"]).expanduser()).resolve()
-    config["output_dir"] = Path(config["output_dir"].lstrip("/"))
     n = config["n"]
     if type(n) is not int or n < 1:
         raise ValueError("n 必须是正整数")
@@ -47,17 +40,6 @@ def read_config():
     config["timing"] = SensorTiming.read(config["timing"])
     config["rotation"] = RotationSettings.read(config["rotation"])
     return config
-
-
-def find_captures(input_dir):
-    if (input_dir / "radar_frames.csv").is_file():
-        return [input_dir]
-    captures = sorted(
-        path for path in input_dir.iterdir() if (path / "radar_frames.csv").is_file()
-    )
-    if not captures:
-        raise ValueError(f"{input_dir} 下没有包含 radar_frames.csv 的采集目录")
-    return captures
 
 
 def find_file(capture, pattern):
@@ -107,10 +89,7 @@ def prepare_recordings():
     locked_outputs = set()
     with ExitStack() as lock, ExitStack() as stages, ExitStack() as cleanup:
         for capture in captures:
-            capture_root = capture.resolve()
-            output_root = (capture_root / config["output_dir"]).resolve()
-            if capture_root not in output_root.parents:
-                raise ValueError(f"output_dir 必须是采集目录 {capture_root} 的子目录")
+            output_root = capture_output_dir(capture, config["output_dir"])
             if output_root in locked_outputs:
                 raise ValueError(f"多个采集目录共用输出目录 {output_root}")
             output_root.mkdir(parents=True, exist_ok=True)

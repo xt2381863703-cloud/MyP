@@ -27,8 +27,8 @@ class InertialTrack:
     @classmethod
     def read(cls, args):
         with np.load(args.imu, allow_pickle=False) as source:
-            if "sensor_source" not in source or source["sensor_source"].item() != "independent_imu":
-                raise ValueError("位姿估计需要标明 sensor_source=independent_imu 的独立 IMU；JT128 IMU 用于离线对齐")
+            if "sensor_source" not in source or source["sensor_source"].item() not in ("jt128_lidar_imu", "independent_imu"):
+                raise ValueError("IMU 文件的 sensor_source 须为 jt128_lidar_imu 或 independent_imu")
             stamps = source["timestamp_ns"] - round(args.imu_time_offset_s * 1e9)
             acceleration = source["acceleration_body_m_s2"]
             gyro = source["angular_velocity_body_rad_s"]
@@ -249,7 +249,8 @@ def doppler_observations(recording, imu, intervals, correction):
     return measurements[np.argsort(measurements[:, 0])]
 
 
-def robust_velocity(direction, radial, quality, dimensions):
+def robust_velocity(direction, radial, quality):
+    dimensions = direction.shape[1]
     if len(radial) < 5 * dimensions:
         return None
     rng = np.random.default_rng(0)
@@ -278,12 +279,12 @@ def robust_velocity(direction, radial, quality, dimensions):
     return velocity, float(np.sqrt(np.mean(residual[inliers] ** 2)))
 
 
-def fused_positions(imu, observations, period, dimensions):
+def fused_positions(imu, observations, period):
     sample_times = imu.seconds(imu.attitude.times)
     centre_times = np.arange(observations[0, 0], observations[-1, 0] + 1e-9, period / 4)
-    inertial = imu.inertial_velocity[:, :dimensions]
+    inertial = imu.inertial_velocity[:, :2]
     motion_at_observations = interpolate(observations[:, 0], sample_times, inertial)
-    direction = observations[:, 1:1 + dimensions]
+    direction = observations[:, 1:3]
     velocity_adjustment = observations[:, 4] - (direction * motion_at_observations).sum(axis=1)
     corrections, knot_times, residuals = [], [], []
     for time in centre_times:
@@ -294,7 +295,7 @@ def fused_positions(imu, observations, period, dimensions):
             nearby = slice(first, last)
             temporal = np.abs(observations[nearby, 0] - time) / (period * half_window)
             weights = observations[nearby, 5] * (1 - 0.5 * temporal)
-            fit = robust_velocity(direction[nearby], velocity_adjustment[nearby], weights, dimensions)
+            fit = robust_velocity(direction[nearby], velocity_adjustment[nearby], weights)
             if fit is not None:
                 correction, rms = fit
                 corrections.append(correction)
@@ -320,8 +321,7 @@ def fused_positions(imu, observations, period, dimensions):
     covered = (sample_times >= knot_times[0]) & (sample_times <= knot_times[-1])
     velocity = inertial[covered] + interpolate(sample_times[covered], np.asarray(knot_times), np.asarray(corrections))
     position = cumulative_integral(velocity, sample_times[covered])
-    if dimensions == 2:
-        position = np.column_stack((position, np.zeros(len(position))))
+    position = np.column_stack((position, np.zeros(len(position))))
     return covered, position, velocity, residuals
 
 
@@ -332,8 +332,7 @@ def estimate_poses(args, config):
     intervals = recording.timeline.intervals[sweep_ids]
     period = float(np.median(intervals[:, 1] - intervals[:, 0]) * 1e-9)
     observations = doppler_observations(recording, imu, intervals, args.motor_angle_correction_deg)
-    dimensions = 2 if args.translation == "planar" else 3
-    covered, positions, velocity, residuals = fused_positions(imu, observations, period, dimensions)
+    covered, positions, velocity, residuals = fused_positions(imu, observations, period)
     stamps = imu.attitude.times[covered] + round(recording.radar["pose_time_offset_s"] * 1e9)
     with new_output(args.output) as stream:
         text = TextIOWrapper(stream, encoding="utf-8", newline="")
