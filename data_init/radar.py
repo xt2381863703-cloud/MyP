@@ -5,27 +5,62 @@ from dataclasses import dataclass
 import numpy as np
 import yaml
 
+from .radar_hardware import read_hardware_config
+
 
 RADAR_NAME = "preparation_data.bin"
 DEFAULT_MOTOR_GAP_NS = 150_000_000
 FRAME_TIMES = ("frame_index", "adc_start_ns", "adc_mid_ns", "adc_end_ns", "clock_segment")
 
 
+def read_capture_hardware(directory, hardware):
+    path = directory / "radar_config.yaml"
+    waveform = yaml.safe_load(path.read_text(encoding="utf-8"))["radar"]
+    parameters = {
+        "tx_order": waveform["tx_order"], "rx_channels": waveform["rx_channels"],
+        "adc_samples": waveform["adc_samples"], "start_hz": waveform["start_freq_ghz"] * 1e9,
+        "slope_hz_s": waveform["freq_slope_mhz_us"] * 1e12,
+        "sample_rate_hz": waveform["sample_rate_ksps"] * 1e3,
+        "adc_start_s": waveform["adc_start_time_us"] * 1e-6,
+    }
+    chirp_period = (waveform["idle_time_us"] + waveform["ramp_end_time_us"]) * 1e-6
+    recorded = {**parameters, "loops": waveform["numloops_per_frame"], "chirp_period_s": chirp_period}
+    exact_keys = ("tx_order", "rx_channels", "adc_samples", "loops")
+    numeric_keys = ("start_hz", "slope_hz_s", "sample_rate_hz", "adc_start_s", "chirp_period_s")
+    mismatches = [key for key in exact_keys if hardware[key] != recorded[key]]
+    mismatches += [key for key in numeric_keys if not np.isclose(hardware[key], recorded[key], rtol=1e-9, atol=0)]
+    if mismatches:
+        details = "；".join(f"{key} 采集值 {recorded[key]}，当前配置 {hardware[key]}" for key in mismatches)
+        raise ValueError(f"{path} 记录的波形或帧结构与当前 config_hdu 不匹配（{details}）")
+
+    report_path = directory / "rotation_clock_report.json"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    motor = report["motor"]
+    if (
+        report["radar"]["clock"] != "CLOCK_REALTIME" or motor["clock"] != "CLOCK_REALTIME"
+        or report["serial_clock"]["host_clock_step_detected"]
+    ):
+        raise ValueError(f"{report_path} 的时钟无效")
+    if (
+        not np.isclose(motor["frame_angle_home_motor_deg"], hardware["motor_home_deg"])
+        or motor["frame_angle_motor_to_rh_sign"] != hardware["motor_sign"]
+    ):
+        raise ValueError(
+            f"{report_path} 的电机角度基准与当前 config_hdu 不匹配"
+            f"（采集 HOME {motor['frame_angle_home_motor_deg']}°、符号 {motor['frame_angle_motor_to_rh_sign']}"
+            f"，当前 HOME {hardware['motor_home_deg']}°、符号 {hardware['motor_sign']}）"
+        )
+    return waveform, parameters, report
+
+
 class RadarFrames:
-    def __init__(self, directory, binary, metadata):
+    def __init__(self, directory, binary, metadata, hardware=None):
         self.binary = binary
-        config_path = directory / "radar_config.yaml"
-        self.waveform = yaml.safe_load(config_path.read_text(encoding="utf-8"))["radar"]
+        hardware = read_hardware_config() if hardware is None else hardware
+        self.waveform, self.parameters, self.report = read_capture_hardware(directory, hardware)
         waveform = self.waveform
         self.loops = waveform["numloops_per_frame"]
         self.chirp_period_s = (waveform["idle_time_us"] + waveform["ramp_end_time_us"]) * 1e-6
-        self.parameters = {
-            "tx_order": waveform["tx_order"], "rx_channels": waveform["rx_channels"],
-            "adc_samples": waveform["adc_samples"], "start_hz": waveform["start_freq_ghz"] * 1e9,
-            "slope_hz_s": waveform["freq_slope_mhz_us"] * 1e12,
-            "sample_rate_hz": waveform["sample_rate_ksps"] * 1e3,
-            "adc_start_s": waveform["adc_start_time_us"] * 1e-6,
-        }
         ntx, nrx = len(waveform["tx_order"]), len(waveform["rx_channels"])
         samples, sample_rate = self.parameters["adc_samples"], self.parameters["sample_rate_hz"]
         if (
@@ -34,7 +69,7 @@ class RadarFrames:
             or not np.isfinite(sample_rate) or sample_rate <= 0
             or not np.isfinite(self.chirp_period_s) or self.chirp_period_s <= 0
         ):
-            raise ValueError(f"{config_path} 的雷达波形或阵列无效")
+            raise ValueError(f"{directory / 'radar_config.yaml'} 的雷达波形或阵列无效")
 
         self.frame_bytes = 4 * self.loops * ntx * nrx * samples
         if metadata["frame_bytes"] != self.frame_bytes:
@@ -55,17 +90,7 @@ class RadarFrames:
         ):
             raise ValueError(f"{path} 的帧序或 ADC 时间窗无效")
 
-        report_path = directory / "rotation_clock_report.json"
-        self.report = json.loads(report_path.read_text(encoding="utf-8"))
-        motor = self.report["motor"]
-        if (
-            self.report["radar"]["clock"] != "CLOCK_REALTIME" or motor["clock"] != "CLOCK_REALTIME"
-            or self.report["serial_clock"]["host_clock_step_detected"]
-            or not np.isfinite(motor["frame_angle_home_motor_deg"])
-            or motor["frame_angle_motor_to_rh_sign"] not in {-1, 1}
-        ):
-            raise ValueError(f"{report_path} 的时钟或 HOME 标定无效")
-        self.angle_reference = motor["frame_angle_reference"]
+        self.angle_reference = self.report["motor"]["frame_angle_reference"]
         self.timed = np.array([
             row["status"] == "estimated" and row["angle_status"] == "estimated"
             and row["angle_reference"] == self.angle_reference for row in frames
@@ -124,7 +149,7 @@ class MotorTrack:
 
 
 class PreparedRadarTimeline(RadarFrames):
-    def __init__(self, directory):
+    def __init__(self, directory, hardware=None):
         if not (directory / RADAR_NAME).is_file() and (directory / "data_init").is_dir():
             directory = directory / "data_init"
         binary = directory / RADAR_NAME
@@ -134,7 +159,7 @@ class PreparedRadarTimeline(RadarFrames):
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         if metadata.get("radar_bin") != RADAR_NAME or "sweep_intervals_ns" not in metadata:
             raise ValueError(f"{metadata_path} 缺少 data_init 写入的 BIN 或转圈索引")
-        super().__init__(directory, binary, metadata)
+        super().__init__(directory, binary, metadata, hardware)
 
         self.intervals = np.asarray(metadata["sweep_intervals_ns"], dtype=np.int64)
         if (

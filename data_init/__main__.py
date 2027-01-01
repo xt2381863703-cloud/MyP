@@ -22,5 +22,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, csv.Error, rosbag.ROSBagException, yaml.YAMLError) as error:
+    except (OSError, ValueError, KeyError, TypeError, csv.Error, rosbag.ROSBagException, yaml.YAMLError) as error:
         raise SystemExit(f"数据预处理失败：{error}") from error

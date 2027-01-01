@@ -20,7 +20,7 @@
 - 位姿由 `estimate-poses` 根据雷达原始回波、电机角度和原始 IMU 计算，输出 `timestamp_ns,x,y,z,qx,qy,qz,qw` 格式的 CSV。时间为 UNIX 纳秒，位姿表示项目 `base_coordinate` 到同一局部世界坐标系的刚体变换。位置单位为米，四元数顺序为 `xyzw`。
 - `estimate-poses` 接收独立惯性传感器的 NPZ，字段为 `timestamp_ns`、`acceleration_body_m_s2`、`angular_velocity_body_rad_s`、`imu_origin_body_m` 和 `sensor_source=independent_imu`。静止段默认使用 IMU 记录开始后的 2 秒，也可用 `--stationary-start-s` 和 `--stationary-duration-s` 指定。
 - `data_init` 导出的 `lidar.npz` 用于训练监督和独立评估。推理输入为雷达、电机角度、独立位姿、雷达配置和训练权重。
-- [config.yaml](config.yaml) 集中设置雷达阵列、通道相位、安装外参和位姿时钟偏移。`--imu-time-offset-s` 表示独立 IMU 时间戳相对雷达时钟超前的秒数。电机时间校正沿用预处理产物中的值。
+- 每次启动时从 `config_hdu/iwr1843.py` 读取雷达波形和阵元高度，从 `config_hdu/calibration/` 读取 ADC I/Q 定义和旋转安装外参。采集波形和电机 HOME 随产物保存，用于核对本次读取的硬件配置。[config.yaml](config.yaml) 设置位姿时钟、成像和训练参数，旧运行配置中的同名硬件字段以 `config_hdu` 为准。通道相位默认使用标称值，自定义配置可通过 `radar.channel_phase_deg` 指定各通道修正。`--imu-time-offset-s` 表示独立 IMU 时间戳相对雷达时钟超前的秒数。电机时间校正沿用预处理产物中的值。
 
 ## 训练与推理
 

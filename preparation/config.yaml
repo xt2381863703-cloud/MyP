@@ -1,25 +1,5 @@
 radar:
-  # xWR1843 OOB, non-interleaved RX, two LVDS lanes. The decoder uses positive range FFT bins.
-  iq_layout: qqii
-  tx_order: [0, 2]
-  rx_channels: [0, 1, 2, 3]
-  adc_samples: 256
-  start_hz: 77000000000.0
-  slope_hz_s: 60012000000000.0
-  sample_rate_hz: 4400000.0
-  adc_start_s: 0.000006
-  # Right, forward, up, relative to the eight-pair phase centre.
-  tx_z_m: [0.00214487125, 0.00974493225]
-  rx_z_m: [-0.00879490875, -0.00689486175, -0.00499480875, -0.00309489475]
-  # Optional circuit phase offsets in TX-major RX order. Zero uses nominal channel calibration.
-  channel_phase_deg: [0, 0, 0, 0, 0, 0, 0, 0]
-  axis_body_m: [0.0074229401992701475, -0.23651798162128798, 0.24181466875000002]
-  home_offset_m: [-0.03243819896187462, -0.06836673474565052, 0.0]
-  # Rotating-mount calibration in the repository-root config_hdu/calibration/sensor_extrinsics.yaml.
-  axis_unit_body: [-0.009752779149, 0.009874688889, 0.999903682271]
-  home_orientation_xyzw: [-0.005428557221, 0.004323150613, 0.992893910060, 0.118800355641]
-  motor_home_deg: 272.5
-  motor_sign: -1
+  # Hardware, ADC decoding and mount geometry come from config_hdu.
   # Query the pose clock at ADC time plus this offset.
   pose_time_offset_s: 0.0
   max_pose_gap_s: 0.12

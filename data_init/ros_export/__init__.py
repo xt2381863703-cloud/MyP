@@ -9,9 +9,11 @@ import yaml
 
 from preparation.pose.geometry import quaternion_matrix
 
+from ..radar_hardware import EXTRINSICS_NAME, HARDWARE_CONFIG_DIR
+
 
 TIMING_CONFIG = Path(__file__).resolve().parents[1] / "config.yaml"
-EXTRINSICS = TIMING_CONFIG.parents[1] / "config_hdu" / "calibration" / "sensor_extrinsics.yaml"
+EXTRINSICS = HARDWARE_CONFIG_DIR / "calibration" / EXTRINSICS_NAME
 
 
 @dataclass(frozen=True)

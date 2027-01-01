@@ -24,12 +24,12 @@ class RotationSettings:
 
 
 class RawRadarTimeline(RadarFrames):
-    def __init__(self, directory, settings):
+    def __init__(self, directory, settings, hardware=None):
         self.metadata = json.loads((directory / "adc_data.json").read_text(encoding="utf-8"))
         files = [path for path in directory.glob("adc_data_Raw_*.bin") if path.is_file()]
         if len(files) != 1:
             raise ValueError(f"{directory} 需要一个 adc_data_Raw_*.bin 文件")
-        super().__init__(directory, files[0], self.metadata)
+        super().__init__(directory, files[0], self.metadata, hardware)
         if np.count_nonzero(self.timed) < 2:
             raise ValueError(f"{directory} 没有足够的已估算 ADC 时间与电机角度")
         self.motor = MotorTrack(

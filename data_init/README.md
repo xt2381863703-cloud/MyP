@@ -10,7 +10,7 @@
 - `radar.py`、`sweeps.py` 和 `radar_bundle.py` 负责读取雷达帧、选取完整圈和写入雷达产物。
 - `bag_processing.py` 负责裁剪 ROS bag 并建立跨传感器时间索引。`ros_export/` 负责点云和 IMU 导出，默认外参位于仓库根目录的 `config_hdu/calibration/sensor_extrinsics.yaml`。
 
-配置中的 `input_dir` 指向新格式采集目录或其父目录。原始输入包括 `adc_data_Raw_*.bin`、`radar_config.yaml`、`radar_frames.csv` 和电机时钟及事件记录。程序根据配对的 I、S 事件和电机角度轨迹选择稳态完整 HOME 圈，按雷达 ADC 中点对齐其他传感器。`rotation` 配置圈周期容差、电机时钟校正量和允许的最大电机采样间隙。
+配置中的 `input_dir` 指向新格式采集目录或其父目录。原始输入包括 `adc_data_Raw_*.bin`、`radar_config.yaml`、`radar_frames.csv` 和电机时钟及事件记录。每次启动时读取 `config_hdu/iwr1843.py` 和 `config_hdu/calibration/`，核对帧结构、波形和电机 HOME。程序根据配对的 I、S 事件和电机角度轨迹选择稳态完整 HOME 圈，按雷达 ADC 中点对齐其他传感器。`rotation` 配置圈周期容差、电机时钟校正量和允许的最大电机采样间隙。应用更新后的外参重新导出点云或 IMU 时，使用新的 `output_dir` 生成独立产物。
 
 - `preparation_data.bag` 保留原始消息和 bag 记录时间，IMU 保留首圈前的初始化段。
 - `preparation_data.bin` 按顺序复制保留帧的原始 ADC 字节。首尾残圈、非稳态段和其他未入选帧不会写入导出文件。

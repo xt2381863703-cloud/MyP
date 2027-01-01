@@ -5,6 +5,7 @@ import numpy as np
 import yaml
 
 from data_init.radar import PreparedRadarTimeline
+from data_init.radar_hardware import read_hardware_config, unpack_adc
 
 from ..pose.geometry import PoseTrack, axis_rotation, quaternion_matrix
 
@@ -20,19 +21,19 @@ def read_config(path):
     for section in sections:
         if not isinstance(config.get(section), dict):
             raise ValueError(f"{path} 缺少 {section} 配置")
-    radar, grid, material, training = (config[key] for key in sections)
-    ntx, nrx = len(radar["tx_order"]), len(radar["rx_channels"])
-    if (
-        ntx != len(radar["tx_z_m"]) or nrx != len(radar["rx_z_m"])
-        or ntx * nrx != len(radar["channel_phase_deg"]) or ntx * nrx == 0
-        or radar["iq_layout"] not in {"qqii", "iiqq", "qiqi", "iqiq"}
-        or radar["motor_sign"] not in {-1, 1}
-        or radar["adc_samples"] < 4 or radar["adc_samples"] % 2
-    ):
-        raise ValueError("雷达的阵元、采样或 I/Q 配置不一致")
-    for key in ("start_hz", "slope_hz_s", "sample_rate_hz", "max_pose_gap_s"):
-        if not np.isfinite(radar[key]) or radar[key] <= 0:
-            raise ValueError(f"radar.{key} 必须为正数")
+    settings, grid, material, training = (config[key] for key in sections)
+    hardware = read_hardware_config()
+    channels = len(hardware["tx_order"]) * len(hardware["rx_channels"])
+    phase = np.asarray(settings.get("channel_phase_deg", np.zeros(channels)), dtype=np.float64)
+    if phase.shape != (channels,) or not np.isfinite(phase).all():
+        raise ValueError(f"radar.channel_phase_deg 须包含 {channels} 个有限相位值")
+    radar = {
+        **hardware, "channel_phase_deg": phase,
+        "pose_time_offset_s": settings["pose_time_offset_s"], "max_pose_gap_s": settings["max_pose_gap_s"],
+    }
+    config["radar"] = radar
+    if not np.isfinite(radar["max_pose_gap_s"]) or radar["max_pose_gap_s"] <= 0:
+        raise ValueError("radar.max_pose_gap_s 必须为正数")
     if not np.isfinite(radar["pose_time_offset_s"]):
         raise ValueError("radar.pose_time_offset_s 必须为有限值")
     max_range = C * radar["sample_rate_hz"] / (4 * radar["slope_hz_s"])
@@ -75,17 +76,7 @@ class Sweep:
 class RadarRecording:
     def __init__(self, directory, config):
         self.radar, self.grid = config["radar"], config["imaging"]
-        self.timeline = PreparedRadarTimeline(directory)
-        waveform = self.timeline.parameters
-        motor = self.timeline.report["motor"]
-        if (
-            any(self.radar[key] != waveform[key] for key in ("tx_order", "rx_channels", "adc_samples"))
-            or not all(np.isclose(self.radar[key], waveform[key], rtol=1e-9, atol=0)
-                       for key in ("start_hz", "slope_hz_s", "sample_rate_hz", "adc_start_s"))
-            or not np.isclose(motor["frame_angle_home_motor_deg"], self.radar["motor_home_deg"])
-            or motor["frame_angle_motor_to_rh_sign"] != self.radar["motor_sign"]
-        ):
-            raise ValueError(f"{directory} 的波形、阵列或 HOME 标定与 preparation 配置不匹配")
+        self.timeline = PreparedRadarTimeline(directory, self.radar)
         self.frame_indices, self.times = self.timeline.frame_indices, self.timeline.mids
         self.ntx, self.nrx = len(self.radar["tx_order"]), len(self.radar["rx_channels"])
         self.shape = (self.timeline.loops, self.ntx, self.nrx, self.radar["adc_samples"])
@@ -93,11 +84,7 @@ class RadarRecording:
             self.timeline.binary, mode="r", dtype="<i2", shape=(len(self.times), self.timeline.frame_bytes // 2),
         )
         self.motor_axis = np.asarray(self.radar["axis_unit_body"], dtype=np.float64)
-        if self.motor_axis.shape != (3,) or not np.isfinite(self.motor_axis).all() or np.linalg.norm(self.motor_axis) < 1e-8:
-            raise ValueError("radar.axis_unit_body 须为有限的非零三维转轴")
         home = np.asarray(self.radar["home_orientation_xyzw"], dtype=np.float64)
-        if home.shape != (4,):
-            raise ValueError("radar.home_orientation_xyzw 须为四元数")
         self.home_orientation = quaternion_matrix(home)
 
     def covered_sweeps(self, start, end):
@@ -108,12 +95,8 @@ class RadarRecording:
         return ids
 
     def unpack(self, adc_words):
-        samples = self.radar["adc_samples"]
-        pairs = adc_words.reshape(len(adc_words), *self.shape[:-1], samples // 2, 4).astype(np.float32)
-        layout = self.radar["iq_layout"]
-        real = pairs[..., [i for i, part in enumerate(layout) if part == "i"]]
-        imag = pairs[..., [i for i, part in enumerate(layout) if part == "q"]]
-        return ((real + 1j * imag) / 32768).reshape(len(adc_words), *self.shape)
+        # Keep the common phase convention of existing complex ADC outputs.
+        return 1j * unpack_adc(adc_words, self.shape, self.radar)
 
     @cached_property
     def sensor_background(self):

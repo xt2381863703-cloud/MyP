@@ -11,8 +11,9 @@ import rosbag
 import yaml
 
 from .bag_processing import ALIGNMENT_FORMAT, BAG_NAME, INDEX_NAME, extract_bag, write_alignment
-from .radar import RADAR_NAME
+from .radar import RADAR_NAME, read_capture_hardware
 from .radar_bundle import RADAR_FILES, write_radar_bundle
+from .radar_hardware import read_hardware_config
 from .ros_export import EXTRINSICS, SensorTiming, export_imu, export_lidar
 from .sweeps import RawRadarTimeline, RotationSettings
 
@@ -66,9 +67,9 @@ def find_file(capture, pattern):
     return matches[0]
 
 
-def prepare_capture(capture, output, n, topics, rotation, timing):
+def prepare_capture(capture, output, n, topics, rotation, timing, hardware=None):
     source_bag = find_file(capture, "*.bag")
-    timeline = RawRadarTimeline(capture, rotation)
+    timeline = RawRadarTimeline(capture, rotation, hardware)
     rows = np.flatnonzero(timeline.sweep_ids >= 0)
     intervals = timeline.intervals
     groups = np.split(intervals, np.flatnonzero(intervals[:-1, 1] != intervals[1:, 0]) + 1)
@@ -99,6 +100,7 @@ def prepare_capture(capture, output, n, topics, rotation, timing):
 
 def prepare_recordings():
     config = read_config()
+    hardware = read_hardware_config()
     captures = find_captures(config["input_dir"])
     results = []
     pending = []
@@ -137,11 +139,17 @@ def prepare_recordings():
                     or radar_path.stat().st_size != header["radar_frame_count"] * header["radar_frame_bytes"]
                 ):
                     raise ValueError(f"{output_root} 的对齐产物不完整，请为本次提取设置新的 output_dir")
+                read_capture_hardware(output_root, hardware)
+                if header["radar_frame_bytes"] != hardware["frame_bytes"]:
+                    raise ValueError(
+                        f"{index_path} 记录的 ADC 帧长 {header['radar_frame_bytes']} 与当前 "
+                        f"config_hdu 的帧长 {hardware['frame_bytes']} 不匹配"
+                    )
                 print(f"跳过提取 {capture.name}，已有文件 {', '.join(map(str, existing))}")
                 continue
             staged = Path(stages.enter_context(tempfile.TemporaryDirectory(prefix=".preparation-", dir=output_root)))
             files, frames, counts = prepare_capture(
-                capture, staged, config["n"], config["topics"], config["rotation"], config["timing"],
+                capture, staged, config["n"], config["topics"], config["rotation"], config["timing"], hardware,
             )
             pending.extend((staged / name, output_root / name) for name in files)
             results.append((output_root, frames, counts))
