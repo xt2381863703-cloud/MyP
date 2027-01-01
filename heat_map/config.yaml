@@ -1,6 +1,6 @@
-# 相对路径以本配置文件所在目录为基准。
+# 相对路径以本配置文件所在目录为基准 python -m heat_map
 
-# 每项可填写原始采集目录或 data_init 产物目录，每组随机抽取三圈。
+# 每项可填写原始采集目录或 data_init 产物目录，每组随机抽取三圈
 capture_dirs:
   - /mnt/car_dev/lsq_data/2026-12-31_13-10-17-sensor_radar/data_init
   - /mnt/car_dev/lsq_data/2026-12-31_13-13-52-sensor_radar/data_init
@@ -8,7 +8,7 @@ capture_dirs:
 # 输出路径须为尚不存在的 PNG 文件。
 output: ../outputs/heat_map/ra.png
 
-# null 每次随机抽圈，填入非负整数可复现抽圈结果。
+# null 每次随机抽圈，填入非负整数可复现抽圈结果
 seed: null
 
 # 波形与内外参的只读来源。
@@ -19,5 +19,5 @@ imaging:
   range_max_m: 5.49
   fft_size: 1024
 
-# 原始雷达的稳态圈筛选和电机时钟配置，读取其中的 rotation 段。
+# 原始雷达的稳态圈筛选和电机时钟配置，读取其中的 rotation 段
 rotation_config: ../data_init/config.yaml
