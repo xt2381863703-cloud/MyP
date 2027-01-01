@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from functools import cached_property
 
 import numpy as np
 import yaml
@@ -83,6 +82,7 @@ class RadarRecording:
         self.adc = np.memmap(
             self.timeline.binary, mode="r", dtype="<i2", shape=(len(self.times), self.timeline.frame_bytes // 2),
         )
+        self._sweep_backgrounds = {}
         self.motor_axis = np.asarray(self.radar["axis_unit_body"], dtype=np.float64)
         home = np.asarray(self.radar["home_orientation_xyzw"], dtype=np.float64)
         self.home_orientation = quaternion_matrix(home)
@@ -98,15 +98,21 @@ class RadarRecording:
         # Keep the common phase convention of existing complex ADC outputs.
         return 1j * unpack_adc(adc_words, self.shape, self.radar)
 
-    @cached_property
-    def sensor_background(self):
-        total = np.zeros(self.adc.shape[1], dtype=np.float64)
-        for index in range(0, len(self.adc), 1024):
-            total += self.adc[index:index + 1024].sum(axis=0, dtype=np.float64)
-        return self.unpack((total / len(self.adc))[None, :])[0]
+    def _sweep_background(self, sweep_id):
+        background = self._sweep_backgrounds.get(sweep_id)
+        if background is None:
+            first, end = np.searchsorted(self.timeline.sweep_ids, [sweep_id, sweep_id + 1])
+            mean_words = self.adc[first:end].mean(axis=0, dtype=np.float64, keepdims=True)
+            background = self.unpack(mean_words)[0]
+            self._sweep_backgrounds[sweep_id] = background
+        return background
 
     def decode(self, rows):
-        return self.unpack(self.adc[rows]) - self.sensor_background
+        echo = self.unpack(self.adc[rows])
+        sweep_ids = self.timeline.sweep_ids[rows]
+        for sweep_id in np.unique(sweep_ids):
+            echo[sweep_ids == sweep_id] -= self._sweep_background(sweep_id)
+        return echo
 
     def motor_at(self, times, correction_deg=0.0):
         physical = self.timeline.motor.angles_at(times) + correction_deg

@@ -9,6 +9,18 @@ from .capture import Capture, signature
 from .imaging import Imager, SCATTER_FEATURES, radar_grid
 
 
+def _scattering_profile(config, capture, correction):
+    radar = {
+        key: value.tolist() if isinstance(value, (np.ndarray, np.generic)) else value
+        for key, value in config["radar"].items()
+    }
+    return json.dumps({
+        "radar": radar, "imaging": config["imaging"], "material": config["material"],
+        "capture_waveform": signature(capture),
+        "motor_angle_correction_deg": correction, "echo_background": "mean_per_complete_rotation",
+    }, sort_keys=True)
+
+
 @torch.inference_mode()
 def reconstruct(args, config):
     capture = Capture(args.capture, args.poses, config)
@@ -41,11 +53,7 @@ def reconstruct(args, config):
         measured = imager.spectrum(echo)
     data["rf_amplitude"] = imager.image(measured, azimuths).cpu().numpy()
     data.update({
-        "scattering_profile": json.dumps({
-            **{key: config[key] for key in ("radar", "imaging", "material")},
-            "capture_waveform": signature(capture),
-            "motor_angle_correction_deg": correction, "echo_background": "mean_over_complete_rotations",
-        }, sort_keys=True),
+        "scattering_profile": _scattering_profile(config, capture, correction),
         "motor_angle_correction_deg": correction,
         "scattering_xyz_world_m": material.points.cpu().numpy() @ sweep.rotation_world.T + sweep.origin_world,
         "scattering_normal_world": material.normals.cpu().numpy() @ sweep.rotation_world.T,
