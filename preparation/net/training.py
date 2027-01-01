@@ -4,10 +4,12 @@ import numpy as np
 import torch
 
 from ..io.output import new_output
+from ..learning.lidar import boundary_pairs, lidar_depth
 from ..radar.capture import Capture, signature
-from ..radar.imaging import Imager, SCATTER_FEATURES, radar_grid
+from ..radar.imaging import Imager, radar_grid
+from ..radar.scattering import SCATTER_FEATURES
 from .enhancement import EchoEnhancer
-from .supervision import boundary_pairs, geometry_loss, lidar_depth, registration_support
+from .supervision import geometry_loss, registration_support
 
 
 def sample_geometry(sample, config, device, correction=0.0):
@@ -38,7 +40,7 @@ def fit_motor_angle(samples, config, device):
         capture, imager, target = sample_geometry(sample, config, device)
         if not np.isfinite(target[:, ::3]).any():
             continue
-        amplitude = imager.image(imager.spectrum(imager.echo), range(size), imager.elevation[::3], imager.ranges[::2])
+        amplitude = imager.image(imager.prepare(imager.echo), range(size), imager.elevation[::3], imager.ranges[::2])
         amplitude = amplitude.cpu().numpy()
         ranges = imager.ranges[::2].cpu().numpy()
         profiles.append([
@@ -69,7 +71,7 @@ def fit_motor_angle(samples, config, device):
             selected = target[azimuths, ::3]
             if not np.isfinite(selected).any():
                 continue
-            output = imager.image(imager.spectrum(imager.echo), azimuths, imager.elevation[::3], imager.ranges[::2])
+            output = imager.image(imager.prepare(imager.echo), azimuths, imager.elevation[::3], imager.ranges[::2])
             values.append(registration_support(output.cpu().numpy(), selected, imager.ranges[::2].cpu().numpy()))
         if len(values) >= 2:
             verified.append((correction, np.array(values)))
@@ -112,7 +114,7 @@ def train(args, config):
             target = torch.as_tensor(target, device=args.device)
             edges = torch.as_tensor(edges, device=args.device)
             with torch.no_grad():
-                measured = imager.spectrum(imager.echo)
+                measured = imager.prepare(imager.echo)
                 if args.geometry_only:
                     conditioning = measured.real.new_zeros((len(imager.echo), imager.samples, len(SCATTER_FEATURES)))
                 else:
@@ -123,7 +125,7 @@ def train(args, config):
                     baseline = imager.image(measured, azimuths)
                 optimizer.zero_grad(set_to_none=True)
                 echo, gain = model(imager.echo, conditioning)
-                image = imager.image(imager.spectrum(echo), azimuths)
+                image = imager.image(imager.prepare(echo), azimuths)
                 shape, rays = geometry_loss(
                     image, baseline, target[azimuths], edges[azimuths], imager.ranges, settings,
                 )

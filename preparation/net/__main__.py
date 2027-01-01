@@ -12,8 +12,7 @@ from data_init.paths import (
 from data_init.radar_hardware import motor_correction
 
 from ..configuration import CONFIG_PATH as IMAGING_CONFIG
-from ..configuration import CHECKPOINT_FILENAME, pre_output, processing_device
-from ..radar.capture import read_config
+from ..configuration import CHECKPOINT_FILENAME, pre_output, processing_device, read_config
 
 
 CONFIG_PATH = Path(__file__).resolve().with_name("config.yaml")

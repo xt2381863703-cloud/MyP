@@ -1,7 +1,7 @@
 import torch
 from torch import nn
 
-from ..radar.imaging import SCATTER_FEATURES
+from ..radar.scattering import SCATTER_FEATURES
 
 
 class EchoEnhancer(nn.Module):

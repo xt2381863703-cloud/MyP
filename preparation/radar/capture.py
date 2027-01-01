@@ -2,36 +2,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from data_init.paths import read_yaml_mapping
 from data_init.radar import PreparedRadarTimeline
-from data_init.radar_hardware import radar_processing_config, unpack_adc, validate_range_fft
+from data_init.radar_hardware import unpack_adc
 
+from ..configuration import read_config as read_config
 from ..pose.geometry import PoseTrack, axis_rotation, quaternion_matrix
-
-
-def read_config(path, data_settings):
-    config = read_yaml_mapping(path)
-    grid, material = config["imaging"], config["material"]
-    if not isinstance(grid, dict) or not isinstance(material, dict):
-        raise ValueError(f"{path} 的 imaging 和 material 须为映射")
-    config["radar"] = radar = radar_processing_config(data_settings["radar"])
-    validate_range_fft(grid, radar)
-    if not (0 < grid["range_step_m"] <= grid["range_max_m"] - grid["range_min_m"]):
-        raise ValueError("range_step_m 超出距离网格范围")
-    if not (0 < grid["beam_half_width_deg"] < 90 and 0 < grid["elevation_limit_deg"] < 90):
-        raise ValueError("方位波束和俯仰半角必须小于 90 度")
-    counts = [grid[key] for key in ("azimuth_bins", "elevation_bins", "frame_stride", "range_block_bins")]
-    counts += [material[key] for key in ("azimuth_stride", "elevation_stride", "range_stride", "peaks_per_ray")]
-    if (
-        any(type(value) is not int or value < 1 for value in counts)
-        or min(grid["azimuth_bins"], grid["elevation_bins"]) < 2
-    ):
-        raise ValueError("网格、FFT 和抽样参数无效")
-    if not (0 <= material["min_coherence"] <= 1 and 0 < material["min_view_span_deg"] <= 180):
-        raise ValueError("散射特征的相干度或视角覆盖阈值无效")
-    if not np.isfinite(material["min_peak_to_background"]) or material["min_peak_to_background"] < 1:
-        raise ValueError("散射峰背景比须为至少 1 的有限值")
-    return config
 
 
 @dataclass
@@ -44,6 +19,7 @@ class Sweep:
     tx: np.ndarray
     rx: np.ndarray
     heading: np.ndarray
+    orbit_azimuth: np.ndarray
     origin_world: np.ndarray
     rotation_world: np.ndarray
 
@@ -143,13 +119,18 @@ class Capture(RadarRecording):
         axis = np.asarray(self.radar["axis_body_m"])
         origin = mid_position + mid_rotation @ axis
         centre = (position + (body @ antenna[..., None])[..., 0] - origin) @ mid_rotation
+        orbit = (body @ (antenna - axis)[..., None])[..., 0] @ mid_rotation
+        orbit_azimuth = np.unwrap(np.arctan2(orbit[..., 0], orbit[..., 1]), axis=0)
         heading = body @ mount
         up = heading[..., :, 2] @ mid_rotation
         heading = heading[..., :, 1] @ mid_rotation
         tx = centre + up * np.asarray(self.radar["tx_z_m"])[None, :, None]
         rx = centre[:, :, None, :] + up[:, :, None, :] * np.asarray(self.radar["rx_z_m"])[None, None, :, None]
         echo = self.decode(rows).reshape(-1, *self.shape[1:])
-        return Sweep(self.frame_indices[rows], self.times[rows], interval, chirp_times, echo, tx, rx, heading, origin, mid_rotation)
+        return Sweep(
+            self.frame_indices[rows], self.times[rows], interval, chirp_times, echo,
+            tx, rx, heading, orbit_azimuth, origin, mid_rotation,
+        )
 
 
 def signature(capture):

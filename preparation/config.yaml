@@ -20,25 +20,25 @@ rf:
 # RF 成像与网络训练共用的距离、方位和俯仰网格。
 imaging:
   # 360 度内的方位格点数。
-  azimuth_bins: 180
+  azimuth_bins: 512
   # 俯仰格点数。
-  elevation_bins: 13
+  elevation_bins: 64
   # 俯仰网格相对水平面的单侧角度上限，单位为度。
-  elevation_limit_deg: 40.0
+  elevation_limit_deg: 45.0
   # 成像距离下限，单位为米。
   range_min_m: 0.35
   # 成像距离上限，单位为米。
   range_max_m: 5.49
-  # 成像距离格点间距，单位为米。
-  range_step_m: 0.043
+  # 在本机可用距离范围内采样 256 格，单位为米。
+  range_step_m: 0.02015686
   # 参与相干成像的雷达波束半宽，单位为度。
-  beam_half_width_deg: 23.0
+  beam_half_width_deg: 45.0
   # 距离 FFT 长度，须不小于每个 chirp 的 ADC 样本数。
-  fft_size: 1024
+  fft_size: 256
   # 雷达帧抽样步长。1 使用全部帧。
   frame_stride: 2
-  # 成像时每批计算的距离格点数，用于控制内存或显存占用。
-  range_block_bins: 16
+  # 成像时每批计算的俯仰格点数，用于控制内存或显存占用。
+  elevation_block_bins: 16
 
 # RF 散射观测提取参数。
 material:

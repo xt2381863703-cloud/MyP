@@ -1,1 +1,1 @@
-"""Echo enhancement, training supervision, evaluation, and material classification."""
+"""LiDAR reference geometry, RF evaluation, and material classification."""

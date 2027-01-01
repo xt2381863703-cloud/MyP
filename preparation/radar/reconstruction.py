@@ -8,9 +8,11 @@ import torch
 from data_init.radar_hardware import motor_correction
 
 from ..io.output import new_outputs
+from ..io.panorama import write_png
 from ..io.rf import write_arrays
 from .capture import signature
-from .imaging import Imager, SCATTER_FEATURES, radar_grid
+from .imaging import IMAGING_METHOD, Imager, radar_grid
+from .scattering import SCATTER_FEATURES
 
 
 def _scattering_profile(config, capture, correction):
@@ -20,24 +22,9 @@ def _scattering_profile(config, capture, correction):
     }
     return json.dumps({
         "radar": radar, "imaging": config["imaging"], "material": config["material"],
-        "capture_waveform": signature(capture),
+        "capture_waveform": signature(capture), "imaging_method": IMAGING_METHOD,
         "motor_angle_correction_deg": correction, "echo_background": "mean_per_complete_rotation",
     }, sort_keys=True)
-
-
-def write_png(stream, data):
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
-
-    fig = Figure(layout="constrained")
-    FigureCanvasAgg(fig)
-    ax = fig.subplots()
-    image = ax.pcolormesh(
-        np.rad2deg(data["azimuth_rad"]), data["range_m"], data["rf_amplitude"].max(axis=1).T, shading="auto",
-    )
-    ax.set(xlabel="Azimuth (deg)", ylabel="Range (m)")
-    fig.colorbar(image, ax=ax, label="RF amplitude")
-    fig.savefig(stream, format="png", dpi=150)
 
 
 @torch.inference_mode()
@@ -71,7 +58,7 @@ def reconstruct(args, config, capture):
         for index in sweeps:
             sweep = capture.sweep(index, correction)
             imager = Imager(config, sweep, args.device)
-            measured = imager.spectrum(imager.echo)
+            measured = imager.prepare(imager.echo)
             azimuths = range(len(imager.azimuth))
             data = radar_grid(imager, sweep)
             if model is not None:
@@ -80,7 +67,7 @@ def reconstruct(args, config, capture):
                 echo, _ = model(imager.echo, conditioning)
                 if args.include_baseline:
                     data["baseline_rf_amplitude"] = imager.image(measured, azimuths).cpu().numpy()
-                measured = imager.spectrum(echo)
+                measured = imager.prepare(echo)
                 data.update({
                     "scattering_profile": scattering_profile,
                     "motor_angle_correction_deg": correction,

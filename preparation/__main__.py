@@ -11,9 +11,9 @@ from data_init.paths import (
 from data_init.radar_hardware import motor_correction
 
 from .configuration import (
-    CHECKPOINT_FILENAME, CONFIG_PATH, PNG_DIR, pre_output, processing_device,
+    CHECKPOINT_FILENAME, CONFIG_PATH, PNG_DIR, pre_output, processing_device, read_config,
 )
-from .radar.capture import Capture, read_config
+from .radar.capture import Capture
 
 
 def run_imaging(config, data_settings):
@@ -58,7 +58,7 @@ def run_imaging(config, data_settings):
     reconstruct(SimpleNamespace(
         checkpoint=checkpoint, device=processing_device(settings["device"]), motor_angle_correction_deg=correction,
         include_baseline=include_baseline, output=output, echo_output=echo_output,
-        png_outputs={sweep: png_dir / f"{stem}_{sweep}.png" for sweep in visualized},
+        png_outputs={sweep: png_dir / f"{stem}_{sweep}_panorama.png" for sweep in visualized},
     ), config, capture)
 
 

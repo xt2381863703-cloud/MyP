@@ -3,8 +3,8 @@ import json
 import numpy as np
 
 from ..io.rf import read_rf_sweep
-from ..net.supervision import image_metrics, lidar_depth
 from ..pose.geometry import PoseTrack
+from .lidar import image_metrics, lidar_depth
 
 
 def evaluate(args, config):

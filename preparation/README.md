@@ -8,10 +8,12 @@
 python -m preparation
 ```
 
-- `rf.visualize_sweeps` 填要出图的圈号，例如 `[28, 29]`。关闭网络时，只处理列表中的圈，每圈生成一张 `rf_baseline_<圈号>.png`。
-- 启用网络时，从所选采集的提取目录读取 `pre_output/enhancer.pt`，将所有有连续位姿覆盖的完整圈写入 `pre_output/rf.npz`。列表中的圈另存为 `rf_<圈号>.png`。列表填 `[]` 可关闭 PNG。
-- PNG 写入仓库的 `outputs/preparation/<采集名称>/`，显示沿俯仰轴取最大值的距离–方位图。程序保留已有输出。
-- `rf.npz` 中的 `sweep_ids` 记录圈号，`sweeps/<圈号>/rf_amplitude` 保存单圈幅度，轴顺序为方位、俯仰、距离。`rf.include_baseline` 可同时保存各圈的 `baseline_rf_amplitude`。`rf.save_echo` 可额外生成 `pre_output/echo.npz`，按同样的圈号分组保存增强回波。
+成像按每个 chirp 的平台位姿和电机角度确定 Tx/Rx 位置。对每个方位和俯仰方向，按波长补偿各观测的相位，在旋转孔径内相干合成回波，再做距离 FFT，生成三维 RF 幅度。原始回波和网络增强后的回波使用同一成像流程。
+
+- `rf.visualize_sweeps` 填要出图的圈号，例如 `[28, 29]`。关闭网络时，只处理列表中的圈，每圈生成一张 `rf_baseline_<圈号>_panorama.png`。
+- 启用网络时，从所选采集的提取目录读取 `pre_output/enhancer.pt`，将所有有连续位姿覆盖的完整圈写入 `pre_output/rf.npz`。列表中的圈另存为 `rf_<圈号>_panorama.png`。列表填 `[]` 可关闭 PNG。
+- PNG 写入仓库的 `outputs/preparation/<采集名称>/`。每圈输出一张 360° 全景距离图，横轴为方位，纵轴为俯仰。每个像素取该方向上最强 RF 回波对应的距离，近处亮、远处暗，无有效回波的位置为黑色。最强回波可能来自杂波或多径。
+- `rf.npz` 中的 `sweep_ids` 记录圈号，`sweeps/<圈号>/rf_amplitude` 保存单圈的完整三维幅度，轴顺序为方位、俯仰、距离。`rf.include_baseline` 可同时保存各圈的 `baseline_rf_amplitude`。`rf.save_echo` 可额外生成 `pre_output/echo.npz`，按同样的圈号分组保存增强回波。
 
 将 `task` 设为 `sweeps` 后运行同一命令，可查看所选采集中雷达、电机和位姿共同覆盖的完整圈号。从零开始编号，按采集时间排列。
 
