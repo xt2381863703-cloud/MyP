@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from .capture import C
+from data_init.radar_hardware import C
 
 
 EPS = 1e-8

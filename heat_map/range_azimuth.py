@@ -3,11 +3,10 @@ from pathlib import Path
 
 import numpy as np
 
-from data_init.radar import RADAR_NAME, PreparedRadarTimeline
-from data_init.radar_hardware import unpack_adc
-from data_init.sweeps import RawRadarTimeline
+from data_init.paths import capture_name
+from data_init.radar import PreparedRadarTimeline
+from data_init.radar_hardware import C, unpack_adc, validate_range_fft
 from preparation.io.output import new_output
-from preparation.radar.capture import C
 
 
 SWEEPS_PER_CAPTURE = 3
@@ -29,29 +28,18 @@ class CaptureHeatmaps:
     sweeps: list[SweepHeatmap]
 
 
-def read_heatmaps(directory, config, rotation, rng):
+def read_heatmaps(directory, config, rng):
     radar, grid = config["radar"], config["imaging"]
-    if (directory / RADAR_NAME).is_file():
-        timeline = PreparedRadarTimeline(directory, radar)
-    else:
-        timeline = RawRadarTimeline(directory, rotation, radar)
-
+    timeline = PreparedRadarTimeline(directory, radar)
     waveform = timeline.parameters
     if not isinstance(grid, dict) or set(grid) != {"range_min_m", "range_max_m", "fft_size"}:
         raise ValueError("imaging 必须且只能包含 range_min_m、range_max_m、fft_size")
+    validate_range_fft(grid, waveform)
     samples, fft_size = waveform["adc_samples"], grid["fft_size"]
-    max_range = C * waveform["sample_rate_hz"] / (4 * waveform["slope_hz_s"])
-    if not 0 < grid["range_min_m"] < grid["range_max_m"] < max_range:
-        raise ValueError(f"imaging 的距离范围须位于 (0, {max_range:.3f}) m 内")
-    if type(fft_size) is not int or fft_size < samples:
-        raise ValueError(f"imaging.fft_size 必须是不小于 {samples} 的整数")
 
-    rows = np.flatnonzero(timeline.sweep_ids >= 0)
-    sweep_ids = timeline.sweep_ids[rows]
+    rows = np.arange(len(timeline.sweep_ids))
     candidates = []
-    for sweep_rows in np.split(rows, np.flatnonzero(np.diff(sweep_ids)) + 1):
-        if not len(sweep_rows):
-            continue
+    for sweep_rows in np.split(rows, np.flatnonzero(np.diff(timeline.sweep_ids)) + 1):
         chirp_times = timeline.chirp_times[sweep_rows]
         if not timeline.motor.covers(chirp_times).all():
             continue
@@ -71,10 +59,7 @@ def read_heatmaps(directory, config, rotation, rng):
     selected_ranges = ranges[range_bins]
     range_edges = np.r_[selected_ranges - range_step / 2, selected_ranges[-1] + range_step / 2]
 
-    adc_words = np.memmap(
-        timeline.binary, mode="r", dtype="<i2", shape=(len(timeline.frame_indices), timeline.frame_bytes // 2),
-    )
-    adc_shape = (timeline.loops, len(waveform["tx_order"]), len(waveform["rx_channels"]), samples)
+    adc_words = timeline.open_adc()
     window = np.hanning(samples)
     window_sum = window.sum()
 
@@ -82,7 +67,7 @@ def read_heatmaps(directory, config, rotation, rng):
     for choice in sorted(rng.choice(len(candidates), SWEEPS_PER_CAPTURE, replace=False)):
         sweep_rows, bins, counts = candidates[choice]
         index = int(timeline.sweep_ids[sweep_rows[0]])
-        adc = unpack_adc(adc_words[sweep_rows], adc_shape, radar)
+        adc = unpack_adc(adc_words[sweep_rows], timeline.adc_shape, radar)
         spectrum = np.fft.fft((adc - adc.mean(axis=-1, keepdims=True)) * window, n=fft_size, axis=-1)
         chirp_power = (np.abs(spectrum[..., range_bins] / window_sum) ** 2).mean(axis=-2)
         power = np.zeros((AZIMUTH_BINS, len(range_bins)))
@@ -94,7 +79,7 @@ def read_heatmaps(directory, config, rotation, rng):
     return CaptureHeatmaps(directory, range_edges, sweeps)
 
 
-def write_heatmaps(output, groups, grid):
+def write_heatmaps(output, groups, grid, extraction_dir):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
@@ -107,7 +92,7 @@ def write_heatmaps(output, groups, grid):
     figure.supylabel("Range (m)")
     layout = figure.add_gridspec(len(groups), SWEEPS_PER_CAPTURE + 1, width_ratios=(1, 1, 1, 0.06))
     for row, group in enumerate(groups):
-        capture = group.directory.parent if group.directory.name == "data_init" else group.directory
+        capture = capture_name(group.directory, extraction_dir)
         for column, sweep in enumerate(group.sweeps):
             axis = figure.add_subplot(layout[row, column])
             level_db = 10 * np.log10(np.maximum(sweep.power / peak, np.finfo(float).tiny))
@@ -120,7 +105,7 @@ def write_heatmaps(output, groups, grid):
                 xticks=np.arange(0, 361, 60),
             )
             title = f"Sweep {sweep.index} · {sweep.frames:,} frames"
-            axis.set_title(f"{capture.name}\n{title}", fontsize=10)
+            axis.set_title(f"{capture}\n{title}", fontsize=10)
     scale_axis = figure.add_subplot(layout[:, -1])
     figure.colorbar(mesh, cax=scale_axis, extend="min", label="Echo power relative to shared peak (dB)")
     with new_output(output) as stream:

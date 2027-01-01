@@ -1,20 +1,23 @@
 """Offline ROS1 conversion. The inference entry point has no dependency on this module."""
 
 from dataclasses import dataclass
-from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 import numpy as np
-import yaml
 
 from preparation.pose.geometry import quaternion_matrix
 
+from ..paths import IMU_FILENAME, LIDAR_FILENAME, read_yaml_mapping
 from ..radar_hardware import EXTRINSICS_NAME, HARDWARE_CONFIG_DIR
 
 
-TIMING_CONFIG = Path(__file__).resolve().parents[1] / "config.yaml"
 EXTRINSICS = HARDWARE_CONFIG_DIR / "calibration" / EXTRINSICS_NAME
 DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO = 0.30
+LIDAR_TOPIC = "/point_cloud_raw"
+IMU_TOPIC = "/lidar_imu"
+LIDAR_FRAME = "hesai_lidar"
+SENSOR_EXPORTS = {"lidar": (LIDAR_TOPIC, LIDAR_FILENAME), "imu": (IMU_TOPIC, IMU_FILENAME)}
 
 
 @dataclass(frozen=True)
@@ -52,7 +55,7 @@ class SensorTiming:
 
 
 def extrinsic(path, child):
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = read_yaml_mapping(path)
     entry = next((item for item in data["extrinsics"] if item["parent"] == "base_coordinate" and item["child"] == child), None)
     if entry is None:
         raise ValueError(f"{path} 缺少 base_coordinate → {child} 外参")
@@ -134,8 +137,8 @@ def export_imu(bag, args, output):
     translation, quaternion = extrinsic(args.extrinsics, "jt128_imu")
     rotation = quaternion_matrix(quaternion)
     rows = []
-    for _, msg, record_time in bag.read_messages(topics=["/lidar_imu"]):
-        if msg._type != "sensor_msgs/Imu" or msg.header.frame_id != "hesai_lidar":
+    for _, msg, record_time in bag.read_messages(topics=[IMU_TOPIC]):
+        if msg._type != "sensor_msgs/Imu" or msg.header.frame_id != LIDAR_FRAME:
             raise ValueError("/lidar_imu 须为 JT128 原始 sensor_msgs/Imu，frame_id 为 hesai_lidar")
         acceleration, angular = msg.linear_acceleration, msg.angular_velocity
         stamp = msg.header.stamp.to_nsec()
@@ -165,3 +168,15 @@ def export_imu(bag, args, output):
         imu_origin_body_m=translation,
     )
     return int(keep.sum())
+
+
+def export_sensor(task, bag, output, timing, extrinsics=EXTRINSICS, *, intervals=None, lidar=None):
+    args = SimpleNamespace(timing=timing, extrinsics=extrinsics)
+    if task == "imu":
+        return export_imu(bag, args, output)
+    if lidar is None:
+        lidar = {"topic": LIDAR_TOPIC, "child_frame": LIDAR_FRAME, "stride": 8}
+    args.topic, args.child_frame, args.stride = lidar["topic"], lidar["child_frame"], lidar["stride"]
+    if type(args.stride) is not int or args.stride < 1:
+        raise ValueError("lidar.stride 须为正整数")
+    return export_lidar(bag, args, output, intervals)

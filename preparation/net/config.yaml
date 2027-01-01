@@ -1,0 +1,38 @@
+# python -m preparation.net。相对路径以本配置所在目录为基准。
+
+# 训练样本列表。capture_dir 为原始采集目录或提取目录，sweep 为训练圈号。
+# lidar_file 为可选的监督点云路径，省略或填 null 使用提取目录下的 lidar.npz。
+# - capture_dir: /path/to/capture/data_init
+#   sweep: 12
+#   lidar_file: null
+samples: []
+
+# 保存检查点的采集目录。null 使用首个训练样本的采集。文件固定为 pre_output/enhancer.pt。
+output_capture_dir: null
+# 遍历整个样本列表的训练轮数。
+epochs: 1
+# 每轮中每个训练圈尝试执行的优化步数。
+steps_per_sweep: 4
+# AdamW 优化器的学习率。
+learning_rate: 0.0003
+# 样本顺序、方位抽样及网络初始化的随机种子。
+seed: 17
+# true 禁用网络的散射特征条件输入，仍使用 LiDAR 几何监督。
+geometry_only: false
+# true 使用训练样本拟合固定电机角度修正，同时须将下方角度设为 null。
+fit_motor_angle: false
+# 固定电机角度修正，单位为度。null 在关闭拟合时沿用 data_init 的位姿配置。
+motor_angle_correction_deg: null
+# PyTorch 运行设备，例如 cpu 或 cuda:0。null 自动选择 CUDA 或 CPU。
+device: null
+
+# 训练时的方位抽样和损失参数。
+training:
+  # 每次优化最多抽取的有效方位格点数。
+  azimuths_per_step: 10
+  # LiDAR 参考距离附近的基线回波峰值与该射线背景幅度的最小比值。
+  min_peak_to_background: 1.5
+  # LiDAR 参考距离附近的基线回波峰值占整条射线峰值的最小比例。
+  min_peak_fraction: 0.2
+  # 回波增益平方惩罚在训练损失中的权重。
+  echo_regularization: 0.15

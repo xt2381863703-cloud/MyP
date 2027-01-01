@@ -8,6 +8,39 @@ import yaml
 
 HARDWARE_CONFIG_DIR = Path(__file__).resolve().parents[1] / "config_hdu"
 EXTRINSICS_NAME = "sensor_extrinsics.yaml"
+C = 299_792_458.0
+
+
+def validate_range_fft(grid, radar):
+    max_range = C * radar["sample_rate_hz"] / (4 * radar["slope_hz_s"])
+    if not 0 < grid["range_min_m"] < grid["range_max_m"] < max_range:
+        raise ValueError(f"imaging 的距离范围须位于 (0, {max_range:.3f}) m 内")
+    samples, fft_size = radar["adc_samples"], grid["fft_size"]
+    if type(fft_size) is not int or fft_size < samples:
+        raise ValueError(f"imaging.fft_size 必须是不小于 {samples} 的整数")
+
+
+def motor_correction(value):
+    if type(value) not in (int, float) or not np.isfinite(value) or abs(value) > 34:
+        raise ValueError("电机角度修正须在 ±34 度内")
+    return float(value)
+
+
+def radar_processing_config(settings, hardware=None):
+    if not isinstance(settings, dict):
+        raise ValueError("radar 须为映射")
+    if hardware is None:
+        hardware = read_hardware_config()
+    channels = len(hardware["tx_order"]) * len(hardware["rx_channels"])
+    phase = np.asarray(settings.get("channel_phase_deg", np.zeros(channels)), dtype=np.float64)
+    if phase.shape != (channels,) or not np.isfinite(phase).all():
+        raise ValueError(f"radar.channel_phase_deg 须包含 {channels} 个有限相位值")
+    pose_offset, pose_gap = settings["pose_time_offset_s"], settings["max_pose_gap_s"]
+    if type(pose_gap) not in (int, float) or not np.isfinite(pose_gap) or pose_gap <= 0:
+        raise ValueError("radar.max_pose_gap_s 必须为正数")
+    if type(pose_offset) not in (int, float) or not np.isfinite(pose_offset):
+        raise ValueError("radar.pose_time_offset_s 必须为有限值")
+    return {**hardware, "channel_phase_deg": phase, "pose_time_offset_s": pose_offset, "max_pose_gap_s": pose_gap}
 
 
 def read_hardware_config(directory=HARDWARE_CONFIG_DIR):

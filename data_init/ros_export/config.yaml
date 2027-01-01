@@ -1,0 +1,20 @@
+# /usr/bin/python3 -m data_init.ros_export。相对路径以本配置所在目录为基准。
+# 导出任务，imu 导出 JT128 惯性测量，lidar 导出 LiDAR 点云。
+task: imu
+# 输入 ROS1 BAG 路径，运行前填写。
+bag: null
+# 输出 NPZ 路径，运行前填写。
+output: null
+# 传感器外参 YAML 路径。null 使用 config_hdu 中的标定外参。
+extrinsics: null
+# 含 timing 段的 YAML 路径。null 使用 data_init/config.yaml。
+timing_config: null
+
+# task 为 lidar 时的点云导出参数。
+lidar:
+  # BAG 中的点云话题名。
+  topic: /point_cloud_raw
+  # 外参中对应点云传感器的子坐标系名。
+  child_frame: hesai_lidar
+  # 点云每行沿列方向的降采样步长。1 保留所有有效点。
+  stride: 8

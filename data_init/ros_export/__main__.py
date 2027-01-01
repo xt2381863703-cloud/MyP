@@ -1,38 +1,47 @@
 """Offline ROS1 conversion. The inference entry point has no dependency on this module."""
 
-import argparse
+import sys
 from pathlib import Path
 
+import rosbag
 import yaml
 
 from preparation.io.output import new_output
 
-from . import EXTRINSICS, TIMING_CONFIG, SensorTiming, export_imu, export_lidar
+from ..paths import CONFIG_PATH as TIMING_CONFIG
+from ..paths import configured_path, read_yaml_mapping
+from . import EXTRINSICS, SENSOR_EXPORTS, SensorTiming, export_sensor
+
+
+CONFIG_PATH = Path(__file__).resolve().with_name("config.yaml")
 
 
 def main():
-    import rosbag
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    lidar = commands.add_parser("lidar", help="导出训练和评估所需的激光点云")
-    lidar.add_argument("--child-frame", default="hesai_lidar")
-    lidar.add_argument("--topic", default="/point_cloud_raw")
-    lidar.add_argument("--stride", type=int, default=8)
-    imu = commands.add_parser("imu", help="单独导出 JT128 原始加速度和陀螺仪")
-    for command in (lidar, imu):
-        command.add_argument("bag", type=Path)
-        command.add_argument("output", type=Path)
-        command.add_argument("--extrinsics", type=Path, default=EXTRINSICS)
-        command.add_argument("--timing-config", type=Path, default=TIMING_CONFIG)
-    args = parser.parse_args()
-    if args.command == "lidar" and args.stride < 1:
-        parser.error("--stride 必须为正整数")
-    args.timing = SensorTiming.read(yaml.safe_load(args.timing_config.read_text(encoding="utf-8"))["timing"])
-    with rosbag.Bag(str(args.bag)) as bag, new_output(args.output) as output:
-        count = (export_imu if args.command == "imu" else export_lidar)(bag, args, output)
-    print(f"已导出 {count} 条记录到 {args.output}")
+    if len(sys.argv) != 1:
+        raise ValueError(f"运行命令不接收参数，请编辑 {CONFIG_PATH}")
+    settings = read_yaml_mapping(CONFIG_PATH)
+    task = settings["task"]
+    if task not in SENSOR_EXPORTS:
+        raise ValueError("task 须为 lidar 或 imu")
+    source = configured_path(CONFIG_PATH, settings["bag"], "bag")
+    destination = configured_path(CONFIG_PATH, settings["output"], "output")
+    timing_path = TIMING_CONFIG
+    if settings["timing_config"] is not None:
+        timing_path = configured_path(CONFIG_PATH, settings["timing_config"], "timing_config")
+    extrinsics = EXTRINSICS
+    if settings["extrinsics"] is not None:
+        extrinsics = configured_path(CONFIG_PATH, settings["extrinsics"], "extrinsics")
+    timing = SensorTiming.read(read_yaml_mapping(timing_path)["timing"])
+    lidar = settings["lidar"] if task == "lidar" else None
+    if task == "lidar" and not isinstance(lidar, dict):
+        raise ValueError("lidar 须为映射")
+    with rosbag.Bag(str(source)) as bag, new_output(destination) as output:
+        count = export_sensor(task, bag, output, timing, extrinsics, lidar=lidar)
+    print(f"已导出 {count} 条记录到 {destination}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, rosbag.ROSBagException, yaml.YAMLError) as error:
+        raise SystemExit(f"ROS 导出失败：{error}") from error

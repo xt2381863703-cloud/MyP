@@ -4,11 +4,12 @@ from collections import Counter
 from itertools import accumulate
 from typing import NamedTuple, Optional
 
-import numpy as np
 import rosbag
 
 from .radar import RADAR_NAME
-from .ros_export import DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO, lidar_points, valid_lidar_time_mask
+from .ros_export import (
+    DEFAULT_LIDAR_MAX_INVALID_TIME_RATIO, IMU_TOPIC, LIDAR_TOPIC, lidar_points, valid_lidar_time_mask,
+)
 
 
 IMU_TYPE = "sensor_msgs/Imu"
@@ -27,12 +28,12 @@ class SensorMessage(NamedTuple):
 
 
 def topic_policy(topic, msg_type, timing):
-    if topic == "/point_cloud_raw" and msg_type == "sensor_msgs/PointCloud2":
+    if topic == LIDAR_TOPIC and msg_type == "sensor_msgs/PointCloud2":
         return "scan_overlap", "point_timestamp", timing.lidar_offset_ns or 0
     if topic == "/scan" and msg_type == "sensor_msgs/LaserScan":
         return "lidar_scan_nearest", "header_stamp", timing.lidar_offset_ns or 0
     if msg_type == IMU_TYPE:
-        if topic == "/lidar_imu" or topic.startswith("/lidar_imu/"):
+        if topic == IMU_TOPIC or topic.startswith(IMU_TOPIC + "/"):
             return "imu_interval", "lidar_packet_tail_proxy", timing.imu_offset_ns
         return "imu_interval", "header_stamp", 0
     if topic.startswith("/camera/"):

@@ -1,44 +1,101 @@
-pose_estimation:
-  # python -m preparation 按 data_init/config.yaml 查找已提取的采集。
-  # 读取各采集目录内由 data_init 导出的 JT128 IMU，并在同目录生成 poses.csv。
-  imu_filename: lidar_imu.npz
-  # 从第一条 IMU 采样开始计时，使用这段实测静止数据初始化姿态和陀螺仪零偏。
-  stationary_start_s: 0.0
-  stationary_duration_s: 2.0
-  # 从导出的 IMU 时间戳减去此值，补偿相对雷达时钟的剩余时差。
-  imu_time_offset_s: 0.0
-  # 对每次电机角观测加上此固定角度修正，单位为度。
-  motor_angle_correction_deg: 0.0
+# python -m preparation。相对路径以本配置所在目录为基准。
+# 运行任务，可选 reconstruct、sweeps、evaluate、train_material、classify_material。
+task: reconstruct
 
-radar:
-  # Hardware, ADC decoding and mount geometry come from config_hdu.
-  # Query the pose clock at ADC time plus this offset.
-  pose_time_offset_s: 0.0
-  max_pose_gap_s: 0.12
+# RF 成像与转圈查询。
+rf:
+  # 原始采集目录或提取目录。网络检查点从该采集的 data_init/pre_output/enhancer.pt 读取。
+  capture_dir: /mnt/car_dev/lsq_data/2026-12-31_13-10-17-sensor_radar/data_init
+  # true 将所有有连续位姿覆盖的完整圈写入单个 rf.npz；false 仅为下列圈号写 PNG。
+  use_network: false
+  # 输出 PNG 的圈号列表，可填多圈。网络模式填 [] 关闭 PNG。
+  visualize_sweeps: [28, 29]
+  # 网络模式是否在 rf.npz 中同时保存各圈的基线幅度。
+  include_baseline: false
+  # 网络模式是否将各圈的增强复数回波和时间索引另存为 echo.npz。
+  save_echo: false
+  # PyTorch 运行设备，例如 cpu 或 cuda:0。null 自动选择 CUDA 或 CPU。
+  device: null
 
+# RF 成像与网络训练共用的距离、方位和俯仰网格。
 imaging:
+  # 360 度内的方位格点数。
   azimuth_bins: 180
+  # 俯仰格点数。
   elevation_bins: 13
+  # 俯仰网格相对水平面的单侧角度上限，单位为度。
   elevation_limit_deg: 40.0
+  # 成像距离下限，单位为米。
   range_min_m: 0.35
+  # 成像距离上限，单位为米。
   range_max_m: 5.49
+  # 成像距离格点间距，单位为米。
   range_step_m: 0.043
+  # 参与相干成像的雷达波束半宽，单位为度。
   beam_half_width_deg: 23.0
+  # 距离 FFT 长度，须不小于每个 chirp 的 ADC 样本数。
   fft_size: 1024
+  # 雷达帧抽样步长。1 使用全部帧。
   frame_stride: 2
+  # 成像时每批计算的距离格点数，用于控制内存或显存占用。
   range_block_bins: 16
 
+# RF 散射观测提取参数。
 material:
+  # 提取散射观测时的方位格点抽样步长。
   azimuth_stride: 3
+  # 提取散射观测时的俯仰格点抽样步长。
   elevation_stride: 3
+  # 提取散射观测时的距离格点抽样步长。
   range_stride: 2
+  # 每条射线保留的距离局部峰数量上限。
   peaks_per_ray: 2
+  # 保留散射观测所需的最小相干度，范围为 [0, 1]。
   min_coherence: 0.15
+  # 候选峰幅度与射线背景幅度的最小比值。
   min_peak_to_background: 2.0
+  # 散射置信度中视角覆盖因子达到 1 所需的角度跨度，单位为度。
   min_view_span_deg: 2.0
 
-training:
-  azimuths_per_step: 10
-  min_peak_to_background: 1.5
-  min_peak_fraction: 0.2
-  echo_regularization: 0.15
+# task 为 evaluate 时使用，读取已经保存的 RF 结果。
+evaluation:
+  # 评估所用的采集目录，须能找到该采集生成的位姿。
+  capture_dir: null
+  # 待评估的 RF NPZ 路径。
+  rf_file: null
+  # 多圈 NPZ 中要评估的圈号，运行前填写。
+  sweep: null
+  # LiDAR NPZ 路径。null 使用该采集提取目录下的 lidar.npz。
+  lidar_file: null
+  # 统计深度命中时允许的参考距离误差，单位为米。
+  tolerance_m: 0.12
+
+# task 为 train_material 时使用，训练材质分类器。
+material_training:
+  # 保存材质模型的采集目录，输出位于该采集的 pre_output。
+  capture_dir: null
+  # 标注样本列表。每项的 rf_file 为 RF NPZ，labels_file 为点标注 CSV。
+  # sweep 为多圈 NPZ 中该组标签对应的圈号，每项必填。
+  # - rf_file: /path/to/rf.npz
+  #   labels_file: /path/to/labels.csv
+  #   sweep: 28
+  samples: []
+  # 材质模型的 NPZ 文件名。
+  output_filename: material_model.npz
+  # 训练采用的散射观测所需的最小视角覆盖跨度，单位为度。
+  min_view_span_deg: 2.0
+  # 训练采用的散射观测所需的最小置信度，范围为 [0, 1]。
+  min_confidence: 0.15
+
+# task 为 classify_material 时使用，对 RF 散射观测分类。
+material_classification:
+  # 保存分类结果的采集目录，输出位于该采集的 pre_output。
+  capture_dir: null
+  # 待分类的 RF NPZ 路径。
+  rf_file: null
+  # 多圈 NPZ 中要分类的圈号，运行前填写。
+  sweep: null
+  # 已训练的材质模型 NPZ 路径。
+  model_file: null
+  # 分类结果的 NPZ 文件名。
+  output_filename: material.npz

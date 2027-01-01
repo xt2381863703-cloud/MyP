@@ -1,92 +1,38 @@
-在仓库根目录使用 PyTorch 环境运行。先运行 [data_init](../data_init/README.md)。
+在仓库根目录使用 PyTorch 环境运行。先用 [data_init](../data_init/README.md) 提取数据并生成 `poses.csv`。
 
-## 位姿估计与查看可用圈号
+## RF 成像
 
-位姿估计固定采用平面平移，同时保留 IMU 估计的三维姿态。程序按 [data_init/config.yaml](../data_init/config.yaml) 的 `input_dir` 和 `output_dir` 找到已提取的采集。[preparation/config.yaml](config.yaml) 中的 `pose_estimation` 对所有采集生效。静止段时间相对于每组 IMU 的第一条采样。
-
-默认读取各提取目录下的 `lidar_imu.npz`，来源标记为 `jt128_lidar_imu`。也可用 `imu_filename` 指定来源标记为 `independent_imu` 的独立 IMU。两种文件均须包含 `timestamp_ns`、`acceleration_body_m_s2`、`angular_velocity_body_rad_s` 和 `imu_origin_body_m`。
+在 [config.yaml](config.yaml) 中将 `task` 设为 `reconstruct`，并设置 `rf.capture_dir`。可填写原始采集目录或提取目录。两种模式使用同一条命令。
 
 ```bash
 python -m preparation
 ```
 
-位姿保存在各组的提取目录中，默认路径为 `data_init/poses.csv`。已有位姿文件的采集会跳过，缺少 IMU 的采集会报告路径。
+- `rf.visualize_sweeps` 填要出图的圈号，例如 `[28, 29]`。关闭网络时，只处理列表中的圈，每圈生成一张 `rf_baseline_<圈号>.png`。
+- 启用网络时，从所选采集的提取目录读取 `pre_output/enhancer.pt`，将所有有连续位姿覆盖的完整圈写入 `pre_output/rf.npz`。列表中的圈另存为 `rf_<圈号>.png`。列表填 `[]` 可关闭 PNG。
+- PNG 写入仓库的 `outputs/preparation/<采集名称>/`，显示沿俯仰轴取最大值的距离–方位图。程序保留已有输出。
+- `rf.npz` 中的 `sweep_ids` 记录圈号，`sweeps/<圈号>/rf_amplitude` 保存单圈幅度，轴顺序为方位、俯仰、距离。`rf.include_baseline` 可同时保存各圈的 `baseline_rf_amplitude`。`rf.save_echo` 可额外生成 `pre_output/echo.npz`，按同样的圈号分组保存增强回波。
+
+将 `task` 设为 `sweeps` 后运行同一命令，可查看所选采集中雷达、电机和位姿共同覆盖的完整圈号。从零开始编号，按采集时间排列。
 
 ## 训练回波增强网络
 
-用 `sweeps` 查询位姿覆盖的雷达圈号。以下示例从一组采集中选训练圈，使用另一组采集中的圈做增强重建。目录和圈号按实际数据填写。每个训练样本依次提供提取目录、位姿 CSV、LiDAR 监督数据和圈号。
+在 [net/config.yaml](net/config.yaml) 的 `samples` 中填写训练采集和圈号。位姿和默认的 LiDAR 训练数据来自该采集的提取目录。训练使用 [config.yaml](config.yaml) 的成像网格和散射参数。
 
 ```bash
-TRAIN_CAPTURE=/path/to/training_capture/data_init
-RF_CAPTURE=/path/to/reconstruction_capture/data_init
-CHECKPOINT=outputs/preparation/enhancer.pt
-
-python -m preparation sweeps --capture "$TRAIN_CAPTURE" --poses "$TRAIN_CAPTURE/poses.csv"
-python -m preparation sweeps --capture "$RF_CAPTURE" --poses "$RF_CAPTURE/poses.csv"
-
-python -m preparation train \
-  --sample "$TRAIN_CAPTURE" "$TRAIN_CAPTURE/poses.csv" "$TRAIN_CAPTURE/lidar.npz" 12 \
-  --sample "$TRAIN_CAPTURE" "$TRAIN_CAPTURE/poses.csv" "$TRAIN_CAPTURE/lidar.npz" 30 \
-  --motor-angle-correction-deg "${MOTOR_CORRECTION_DEG:-0}" \
-  --epochs 3 --steps-per-sweep 5 --output "$CHECKPOINT"
+python -m preparation.net
 ```
 
-`MOTOR_CORRECTION_DEG` 取位姿估计配置中的角度修正，默认为 `0`。训练将该值保存在检查点中，增强重建时自动读取。训练和重建使用兼容的雷达波形与通道配置。检查点和 RF 输出使用新路径。
+检查点保存到 `output_capture_dir` 对应提取目录的 `pre_output/enhancer.pt`。该项为 `null` 时使用首个训练样本的采集目录。网络成像从检查点读取训练时使用的电机角度修正。训练和成像须使用兼容的雷达波形与通道配置。
 
-## 增强重建与出图
+## 评估与材质分类
 
-增强重建使用雷达 ADC、电机角度、平台位姿和训练好的检查点。JT128 内置 IMU 可用于生成该位姿。LiDAR 点云和相机数据用于训练或输出定稿后的评估。`rf_amplitude` 保存增强后的三维幅度网格，轴顺序为方位、俯仰、距离。`--include-baseline` 同时保存 `baseline_rf_amplitude`，便于比较同一圈的增强前后结果。
+RF 成像读取雷达回波、电机角度和平台位姿。JT128 内置 IMU 可用于生成位姿。LiDAR 点云用于训练和 RF 输出定稿后的独立评估。
 
-```bash
-RF_SWEEP=40
-RF="outputs/preparation/rf_${RF_SWEEP}.npz"
-python -m preparation reconstruct --capture "$RF_CAPTURE" --poses "$RF_CAPTURE/poses.csv" \
-  --sweep "$RF_SWEEP" --checkpoint "$CHECKPOINT" --include-baseline --output "$RF"
-```
+在 [config.yaml](config.yaml) 中设置 `task` 和对应配置段，然后运行 `python -m preparation`。
 
-用 Matplotlib 将增强幅度沿俯仰轴取最大值，生成同名的距离–方位 PNG。
+- `evaluate` 使用 `evaluation`，填写采集目录和已保存的 RF NPZ，评估指标输出到终端。
+- `train_material` 使用 `material_training`，填写 RF NPZ 和标签 CSV。CSV 表头为 `point_index,material`。
+- `classify_material` 使用 `material_classification`，读取已保存的 RF NPZ 和材质模型。材质模型和分类结果写入各任务所选采集提取目录的 `pre_output/`。
 
-```bash
-python - "$RF" <<'PY'
-import sys
-from pathlib import Path
-
-import matplotlib.pyplot as plt
-import numpy as np
-
-rf = Path(sys.argv[1])
-with np.load(rf, allow_pickle=False) as data:
-    azimuth = np.rad2deg(data["azimuth_rad"])
-    ranges = data["range_m"]
-    amplitude = data["rf_amplitude"].max(axis=1).T
-
-fig, ax = plt.subplots(layout="constrained")
-image = ax.pcolormesh(azimuth, ranges, amplitude, shading="auto")
-ax.set(xlabel="Azimuth (deg)", ylabel="Range (m)")
-fig.colorbar(image, ax=ax, label="RF amplitude")
-with rf.with_suffix(".png").open("xb") as output:
-    fig.savefig(output, format="png", dpi=150)
-PY
-```
-
-仅运行基线重建时，可跳过 `train`，并在 `reconstruct` 中省略 `--checkpoint` 和 `--include-baseline`。有电机角度修正时，使用 `--motor-angle-correction-deg` 传入与位姿估计相同的值。
-
-RF 输出写入后，可用 LiDAR 做独立评估。
-
-```bash
-python -m preparation evaluate --output-file "$RF" \
-  --poses "$RF_CAPTURE/poses.csv" --lidar "$RF_CAPTURE/lidar.npz"
-```
-
-## 材质分类
-
-将示例中的路径替换为已标注的 RF 文件和对应的标签 CSV。CSV 表头为 `point_index,material`。
-
-```bash
-python -m preparation train-material \
-  --sample /path/to/annotated_rf.npz /path/to/material_labels.csv \
-  --output outputs/preparation/material_model.npz
-
-python -m preparation classify-material --rf outputs/preparation/rf_40.npz \
-  --model outputs/preparation/material_model.npz --output outputs/preparation/material_40.npz
-```
+评估、材质训练和分类统一使用当前成像生成的多圈 `rf.npz`，并在 `sweep` 中填写文件里的圈号。

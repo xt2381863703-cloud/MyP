@@ -10,7 +10,8 @@ import yaml
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from data_init.pipeline import CONFIG_PATH, prepare_recordings
+from data_init.paths import CONFIG_PATH
+from data_init.pipeline import prepare_recordings
 
 
 def main():
@@ -22,5 +23,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError, TypeError, csv.Error, rosbag.ROSBagException, yaml.YAMLError) as error:
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, csv.Error, rosbag.ROSBagException, yaml.YAMLError) as error:
         raise SystemExit(f"数据预处理失败：{error}") from error

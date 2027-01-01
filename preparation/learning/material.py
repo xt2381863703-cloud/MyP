@@ -4,19 +4,20 @@ from pathlib import Path
 import numpy as np
 
 from ..io.output import new_output
+from ..io.rf import read_rf_sweep
 
 
 UNKNOWN = "unknown"
 
 
-def load_observations(path, min_span, min_confidence):
-    with np.load(path, allow_pickle=False) as source:
-        amplitude = source["scattering_relative_amplitude"]
-        spread = source["scattering_angular_spread_rad"]
-        span = source["scattering_view_span_rad"]
-        confidence = source["scattering_confidence"]
-        world = source["scattering_xyz_world_m"]
-        profile = str(source["scattering_profile"])
+def load_observations(path, min_span, min_confidence, sweep):
+    source = read_rf_sweep(path, sweep)
+    amplitude = source["scattering_relative_amplitude"]
+    spread = source["scattering_angular_spread_rad"]
+    span = source["scattering_view_span_rad"]
+    confidence = source["scattering_confidence"]
+    world = source["scattering_xyz_world_m"]
+    profile = str(source["scattering_profile"])
     valid = (
         np.isfinite(amplitude) & np.isfinite(spread) & np.isfinite(span) & np.isfinite(confidence)
         & (amplitude > 0) & (spread >= 0) & (span >= min_span) & (confidence >= min_confidence)
@@ -51,14 +52,14 @@ def train_material(samples, output, min_span, min_confidence):
     dropped = 0
     profile = None
     seen = set()
-    for rf_path, annotation in samples:
+    for rf_path, annotation, sweep in samples:
         rf_file = Path(rf_path).resolve()
-        signature, valid, _, found = load_observations(rf_file, min_span, min_confidence)
+        signature, valid, _, found = load_observations(rf_file, min_span, min_confidence, sweep)
         profile = found if profile is None else profile
         if profile != found:
             raise ValueError("材质训练样本须使用同一雷达与散射成像配置")
         indices, classes = labels(Path(annotation), len(valid))
-        keys = {(rf_file, int(index)) for index in indices}
+        keys = {(rf_file, sweep, int(index)) for index in indices}
         if seen.intersection(keys):
             raise ValueError(f"{rf_file} 的材质标注在多个样本中重复")
         seen.update(keys)
@@ -92,11 +93,13 @@ def train_material(samples, output, min_span, min_confidence):
     print(f"已保存 {len(classes)} 种材质的 {len(bank)} 条参考观测，过滤 {dropped} 条低覆盖或低可信观测")
 
 
-def classify_material(path, model, output):
+def classify_material(path, model, output, sweep):
     with np.load(model, allow_pickle=False) as trained:
         if trained["format"].item() != 1:
             raise ValueError("不支持此材质模型版本")
-        features, valid, world, profile = load_observations(path, trained["min_span"].item(), trained["min_confidence"].item())
+        features, valid, world, profile = load_observations(
+            path, trained["min_span"].item(), trained["min_confidence"].item(), sweep,
+        )
         if trained["profile"].item() != profile:
             raise ValueError("材质模型与 RF 文件的雷达或散射成像配置不一致")
         bank, codes, classes = trained["samples"], trained["codes"], trained["classes"]

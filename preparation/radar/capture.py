@@ -1,62 +1,36 @@
 from dataclasses import dataclass
 
 import numpy as np
-import yaml
 
+from data_init.paths import read_yaml_mapping
 from data_init.radar import PreparedRadarTimeline
-from data_init.radar_hardware import read_hardware_config, unpack_adc
+from data_init.radar_hardware import radar_processing_config, unpack_adc, validate_range_fft
 
 from ..pose.geometry import PoseTrack, axis_rotation, quaternion_matrix
 
 
-C = 299_792_458.0
-
-
-def read_config(path):
-    config = yaml.safe_load(path.read_text(encoding="utf-8"))
-    sections = ("radar", "imaging", "material", "training")
-    if not isinstance(config, dict) or set(config) - {"pose_estimation"} != set(sections):
-        raise ValueError(f"{path} 须包含 {sections} 四个配置段，可选 pose_estimation")
-    if "pose_estimation" in config and not isinstance(config["pose_estimation"], dict):
-        raise ValueError(f"{path} 的 pose_estimation 须为映射")
-    for section in sections:
-        if not isinstance(config.get(section), dict):
-            raise ValueError(f"{path} 缺少 {section} 配置")
-    settings, grid, material, training = (config[key] for key in sections)
-    hardware = read_hardware_config()
-    channels = len(hardware["tx_order"]) * len(hardware["rx_channels"])
-    phase = np.asarray(settings.get("channel_phase_deg", np.zeros(channels)), dtype=np.float64)
-    if phase.shape != (channels,) or not np.isfinite(phase).all():
-        raise ValueError(f"radar.channel_phase_deg 须包含 {channels} 个有限相位值")
-    radar = {
-        **hardware, "channel_phase_deg": phase,
-        "pose_time_offset_s": settings["pose_time_offset_s"], "max_pose_gap_s": settings["max_pose_gap_s"],
-    }
-    config["radar"] = radar
-    if not np.isfinite(radar["max_pose_gap_s"]) or radar["max_pose_gap_s"] <= 0:
-        raise ValueError("radar.max_pose_gap_s 必须为正数")
-    if not np.isfinite(radar["pose_time_offset_s"]):
-        raise ValueError("radar.pose_time_offset_s 必须为有限值")
-    max_range = C * radar["sample_rate_hz"] / (4 * radar["slope_hz_s"])
-    if not (0 < grid["range_min_m"] < grid["range_max_m"] < max_range):
-        raise ValueError(f"距离网格必须在正距离带宽内，当前最大距离为 {max_range:.3f} m")
+def read_config(path, data_settings):
+    config = read_yaml_mapping(path)
+    grid, material = config["imaging"], config["material"]
+    if not isinstance(grid, dict) or not isinstance(material, dict):
+        raise ValueError(f"{path} 的 imaging 和 material 须为映射")
+    config["radar"] = radar = radar_processing_config(data_settings["radar"])
+    validate_range_fft(grid, radar)
     if not (0 < grid["range_step_m"] <= grid["range_max_m"] - grid["range_min_m"]):
         raise ValueError("range_step_m 超出距离网格范围")
     if not (0 < grid["beam_half_width_deg"] < 90 and 0 < grid["elevation_limit_deg"] < 90):
         raise ValueError("方位波束和俯仰半角必须小于 90 度")
-    if grid["fft_size"] < radar["adc_samples"] or min(
-        grid["azimuth_bins"], grid["elevation_bins"], grid["frame_stride"], grid["range_block_bins"],
-        *[material[key] for key in ("azimuth_stride", "elevation_stride", "range_stride", "peaks_per_ray")],
-        training["azimuths_per_step"],
-    ) < 1 or grid["azimuth_bins"] < 2 or grid["elevation_bins"] < 2:
+    counts = [grid[key] for key in ("azimuth_bins", "elevation_bins", "frame_stride", "range_block_bins")]
+    counts += [material[key] for key in ("azimuth_stride", "elevation_stride", "range_stride", "peaks_per_ray")]
+    if (
+        any(type(value) is not int or value < 1 for value in counts)
+        or min(grid["azimuth_bins"], grid["elevation_bins"]) < 2
+    ):
         raise ValueError("网格、FFT 和抽样参数无效")
     if not (0 <= material["min_coherence"] <= 1 and 0 < material["min_view_span_deg"] <= 180):
         raise ValueError("散射特征的相干度或视角覆盖阈值无效")
-    if (
-        min(material["min_peak_to_background"], training["min_peak_to_background"]) < 1
-        or not 0 <= training["min_peak_fraction"] <= 1 or training["echo_regularization"] < 0
-    ):
-        raise ValueError("峰背景比、有效回波阈值或回波正则参数无效")
+    if not np.isfinite(material["min_peak_to_background"]) or material["min_peak_to_background"] < 1:
+        raise ValueError("散射峰背景比须为至少 1 的有限值")
     return config
 
 
@@ -79,11 +53,9 @@ class RadarRecording:
         self.radar, self.grid = config["radar"], config["imaging"]
         self.timeline = PreparedRadarTimeline(directory, self.radar)
         self.frame_indices, self.times = self.timeline.frame_indices, self.timeline.mids
-        self.ntx, self.nrx = len(self.radar["tx_order"]), len(self.radar["rx_channels"])
-        self.shape = (self.timeline.loops, self.ntx, self.nrx, self.radar["adc_samples"])
-        self.adc = np.memmap(
-            self.timeline.binary, mode="r", dtype="<i2", shape=(len(self.times), self.timeline.frame_bytes // 2),
-        )
+        self.shape = self.timeline.adc_shape
+        self.ntx, self.nrx = self.shape[1:3]
+        self.adc = self.timeline.open_adc()
         self._sweep_backgrounds = {}
         self.motor_axis = np.asarray(self.radar["axis_unit_body"], dtype=np.float64)
         home = np.asarray(self.radar["home_orientation_xyzw"], dtype=np.float64)
@@ -135,12 +107,20 @@ class Capture(RadarRecording):
         self.pose_offset = round(self.radar["pose_time_offset_s"] * 1e9)
         self.frame_start = self.poses.times[0] - self.pose_offset
         self.frame_end = self.poses.times[-1] - self.pose_offset
-        self.sweep_ids = self.covered_sweeps(self.frame_start, self.frame_end)
+        sweep_ids = self.covered_sweeps(self.frame_start, self.frame_end)
+        intervals = self.timeline.intervals[sweep_ids] + self.pose_offset
+        times = self.poses.times
+        gaps = np.diff(times) > self.poses.max_gap_ns
+        opened = np.searchsorted(times[:-1][gaps], intervals[:, 1], side="left")
+        closed = np.searchsorted(times[1:][gaps], intervals[:, 0], side="right")
+        self.sweep_ids = sweep_ids[opened == closed]
+        if not len(self.sweep_ids):
+            raise ValueError("位姿轨迹没有连续覆盖的完整转圈")
         self.intervals = self.timeline.intervals[self.sweep_ids]
 
     def sweep(self, index, motor_angle_correction_deg=0.0):
         if index not in self.sweep_ids:
-            raise ValueError(f"转圈 {index} 无位姿覆盖，请用 sweeps 查看可用索引")
+            raise ValueError(f"转圈 {index} 无位姿覆盖，请将 preparation/config.yaml 的 task 设为 sweeps 查看索引")
         interval = self.timeline.intervals[index]
         margin = round((interval[1] - interval[0]) * self.grid["beam_half_width_deg"] / 240)
         rows = self.timeline.rows_between(

@@ -4,9 +4,11 @@ from io import TextIOWrapper
 
 import numpy as np
 
-from ..radar.capture import C, RadarRecording
-from .geometry import POSE_COLUMNS, PoseTrack, multiply_quaternions, quaternion_matrix
+from data_init.radar_hardware import C
+
 from ..io.output import new_output
+from ..radar.capture import RadarRecording
+from .geometry import POSE_COLUMNS, PoseTrack, multiply_quaternions, quaternion_matrix
 
 
 def cumulative_integral(values, timestamps_s):
@@ -180,7 +182,7 @@ def doppler_observations(recording, imu, intervals, correction):
         raise ValueError("多普勒估计需要等间距的垂直 RX 阵列")
     window = np.hanning(samples)
     channel = np.exp(-1j * np.deg2rad(radar["channel_phase_deg"][:recording.nrx]))
-    nominal_dt = np.median(np.diff(recording.times)) * 1e-9
+    nominal_dt = float(np.median(np.diff(recording.times))) * 1e-9
     half_window = max(5, round(0.009 / nominal_dt))
     window_step = max(1, round(0.004 / nominal_dt))
     window_centres = np.arange(-3, 4) * window_step
@@ -197,7 +199,7 @@ def doppler_observations(recording, imu, intervals, correction):
         rows, time = rows[valid], time[valid]
         if len(rows) <= 2 * pair_padding + 1:
             continue
-        median_dt = np.median(np.diff(time))
+        median_dt = float(np.median(np.diff(time)))
         echo = recording.decode(rows)[:, 0, 0]
         spectrum = np.fft.fft((echo - echo.mean(axis=-1, keepdims=True)) * window, axis=-1)[:, :, :samples // 2]
         spectrum *= channel[None, :, None]

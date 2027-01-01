@@ -1,6 +1,6 @@
 # 相对路径以本配置文件所在目录为基准 python -m heat_map
 
-# 每项可填写原始采集目录或 data_init 产物目录，每组随机抽取三圈
+# 每项填写提取目录或其原始采集目录。先运行 data_init，每组从提取结果中随机抽取三圈。
 capture_dirs:
   - /mnt/car_dev/lsq_data/2026-12-31_13-10-17-sensor_radar/data_init
   - /mnt/car_dev/lsq_data/2026-12-31_13-13-52-sensor_radar/data_init
@@ -14,10 +14,11 @@ seed: null
 # 波形与内外参的只读来源。
 hardware_config_dir: ../config_hdu
 
+# 距离–方位热图的距离计算参数。
 imaging:
+  # 热图距离下限，单位为米。
   range_min_m: 0.35
+  # 热图距离上限，单位为米。
   range_max_m: 5.49
+  # 距离 FFT 长度，须不小于每个 chirp 的 ADC 样本数。
   fft_size: 1024
-
-# 原始雷达的稳态圈筛选和电机时钟配置，读取其中的 rotation 段
-rotation_config: ../data_init/config.yaml

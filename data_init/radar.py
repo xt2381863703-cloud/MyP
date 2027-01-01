@@ -71,6 +71,7 @@ class RadarFrames:
         ):
             raise ValueError(f"{directory / 'radar_config.yaml'} 的雷达波形或阵列无效")
 
+        self.adc_shape = (self.loops, ntx, nrx, samples)
         self.frame_bytes = 4 * self.loops * ntx * nrx * samples
         if metadata["frame_bytes"] != self.frame_bytes:
             raise ValueError(f"{directory} 的 ADC 帧长与波形不匹配")
@@ -150,8 +151,6 @@ class MotorTrack:
 
 class PreparedRadarTimeline(RadarFrames):
     def __init__(self, directory, hardware=None):
-        if not (directory / RADAR_NAME).is_file() and (directory / "data_init").is_dir():
-            directory = directory / "data_init"
         binary = directory / RADAR_NAME
         metadata_path = directory / "adc_data.json"
         if not binary.is_file() or not metadata_path.is_file():
@@ -186,6 +185,11 @@ class PreparedRadarTimeline(RadarFrames):
             np.array([float(row["angle_home_deg"]) for row in angles]),
             np.array([int(row["clock_segment"]) for row in angles], dtype=np.int64),
             metadata["motor_time_offset_ns"], metadata.get("max_motor_gap_ns", DEFAULT_MOTOR_GAP_NS),
+        )
+
+    def open_adc(self):
+        return np.memmap(
+            self.binary, mode="r", dtype="<i2", shape=(len(self.frame_indices), self.frame_bytes // 2),
         )
 
     def rows_between(self, start, end):

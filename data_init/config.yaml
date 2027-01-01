@@ -12,16 +12,48 @@ n: 1
 # 未排除的 IMU 和 /point_cloud_raw 按时间区间对齐，不受 n 限制
 topics: [/tf]
 
+# 稳态完整转圈筛选与电机时钟。
 rotation:
+  # 单圈步数、电机与主机计时比例及稳态周期的相对偏差上限。0.02 表示 2%。
   turn_period_tolerance: 0.02
+  # 查询电机角度时加到雷达时间上的偏移，单位为秒。
   motor_time_offset_s: 0.0
+  # 电机角度插值允许的相邻观测最大时间间隔，单位为秒。
   max_motor_gap_s: 0.15
 
+# ROS 传感器时间校正与软对齐参数。
 timing:
-  # 校正量单位为秒。null 表示尚未标定，保留原消息时间作为估计
+  # 加到相机时间戳上的校正量，单位为秒。null 表示未标定，按零处理。
   camera_offset_s: null
+  # 加到 LiDAR 点云和 JT128 IMU 时间戳上的校正量，单位为秒。null 按零处理。
   lidar_offset_s: null
+  # 从 JT128 IMU 时间戳减去的包尾打戳延迟，单位为秒。null 表示未标定，按零处理。
   lidar_imu_delay_s: null
+  # 相机帧和雷达帧允许的最大匹配时差，单位为秒。
   camera_max_delta_s: 0.010
   # 单帧降采样前的无效逐点时间比例上限，0.30 表示 30%
   lidar_max_invalid_time_ratio: 0.30
+
+# 位姿估计、RF 成像和网络训练共用；硬件和安装几何读取 config_hdu。
+radar:
+  # 在 ADC 时间加上此值后查询位姿，单位为秒。
+  pose_time_offset_s: 0.0
+  # 位姿插值允许的相邻记录最大时间间隔，单位为秒。
+  max_pose_gap_s: 0.12
+
+# 雷达多普勒和 IMU 融合位姿估计。
+pose_estimation:
+  # 默认使用提取的 JT128 IMU，也可填写采集的提取目录中已有的独立 IMU 文件名。
+  imu_filename: lidar_imu.npz
+  # 静止段起点相对于 IMU 第一条采样的时间，单位为秒。
+  stationary_start_s: 0.0
+  # 用于初始化姿态和陀螺仪零偏的静止段时长，单位为秒。
+  stationary_duration_s: 2.0
+  # 位姿估计时从已提取的 IMU 时间戳减去的剩余时差，单位为秒。
+  imu_time_offset_s: 0.0
+  # 位姿估计和基线成像共用的电机角度修正，单位为度。
+  motor_angle_correction_deg: 0.0
+  # 多普勒速度估计使用的距离下限，单位为米。
+  range_min_m: 0.35
+  # 多普勒速度估计使用的距离上限，单位为米。
+  range_max_m: 5.49

@@ -25,28 +25,29 @@ def _publish_output(temporary, path):
             raise OSError(code, os.strerror(code), path) from error
 
 
+def publish_outputs(pairs):
+    with ExitStack() as rollback:
+        for temporary, path in pairs:
+            _publish_output(temporary, path)
+            rollback.callback(path.unlink, missing_ok=True)
+        rollback.pop_all()
+
+
 @contextmanager
 def new_outputs(paths):
     with ExitStack() as stack:
         staged = []
         for path in paths:
             path.parent.mkdir(parents=True, exist_ok=True)
-            if path.exists():
+            if path.exists() or path.is_symlink():
                 raise FileExistsError(f"输出已存在：{path}")
             temporary = NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False)
             stack.callback(Path(temporary.name).unlink, missing_ok=True)
             staged.append(stack.enter_context(temporary))
         yield staged
-        published = []
-        try:
-            for temporary, path in zip(staged, paths):
-                temporary.flush()
-                _publish_output(temporary.name, path)
-                published.append(path)
-        except BaseException:
-            for path in published:
-                path.unlink(missing_ok=True)
-            raise
+        for temporary in staged:
+            temporary.flush()
+        publish_outputs((temporary.name, path) for temporary, path in zip(staged, paths))
 
 
 @contextmanager
